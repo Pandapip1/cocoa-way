@@ -1,6 +1,7 @@
 mod format;
 mod global;
 mod import;
+mod syncobj;
 mod vk;
 
 use std::{collections::HashMap, sync::Arc};
