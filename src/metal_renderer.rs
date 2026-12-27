@@ -1849,6 +1849,15 @@ mod tests {
     }
 
     #[test]
+    fn a_completed_frame_with_held_buffers_requests_a_redraw_even_without_gate_demand() {
+        use super::completion_needs_redraw;
+        assert!(completion_needs_redraw(true, false));
+        assert!(completion_needs_redraw(false, true));
+        assert!(completion_needs_redraw(true, true));
+        assert!(!completion_needs_redraw(false, false));
+    }
+
+    #[test]
     fn texture_budget_includes_standalone_page_padding_and_checks_overflow() {
         use super::{MTLSizeAndAlign, texture_reservation_bytes};
         assert_eq!(
