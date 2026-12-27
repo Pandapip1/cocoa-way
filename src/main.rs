@@ -6216,7 +6216,11 @@ fn create_event_handler(
                         let traced = state.trace_frames_for(Some(&rootless.surface_id()));
                         rootless.renderer.begin_trace_frame(traced.clone());
                         let outcome =
-                            presentation::render_rootless_window(&mut rootless, &state.popups);
+                            presentation::render_rootless_window(
+                                &mut rootless,
+                                &state.popups,
+                                state.dmabuf.as_ref(),
+                            );
                         if let presentation::RootlessRenderOutcome::Submitted(rendered) = outcome {
                             render_progress.record_submission(true, rendered);
                             state.retire_trace_frames(&traced);
@@ -6778,6 +6782,7 @@ fn create_event_handler(
                                         &tile.toplevel,
                                         (x_offset, y_offset),
                                         scale,
+                                        state.dmabuf.as_ref(),
                                     );
                                     rendered_count += presentation::render_toplevel_popups(
                                         &mut renderer,
@@ -6785,6 +6790,7 @@ fn create_event_handler(
                                         &state.popups,
                                         (x_offset, y_offset),
                                         scale,
+                                        state.dmabuf.as_ref(),
                                     );
                                     let is_focused = state
                                         .seat

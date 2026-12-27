@@ -22,7 +22,8 @@ use smithay::{
     },
 };
 
-use import::ImportedImage;
+pub(crate) use format::texture_alpha;
+pub(crate) use import::ImportedImage;
 use vk::{VulkanError, VulkanHost};
 
 pub(crate) struct DmabufHost {
@@ -73,6 +74,10 @@ impl DmabufHost {
                 notifier.failed();
             }
         }
+    }
+
+    pub(crate) fn image(&self, dmabuf: &Dmabuf) -> Option<&ImportedImage> {
+        self.images.get(dmabuf)
     }
 
     pub(crate) fn release(&mut self, buffer: &WlBuffer) {

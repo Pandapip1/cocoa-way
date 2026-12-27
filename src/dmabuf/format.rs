@@ -1,4 +1,5 @@
 use ash::vk;
+use crate::metal_renderer::TextureAlpha;
 use smithay::backend::allocator::{Format, Fourcc, Modifier};
 
 pub(crate) struct ModifierProps {
@@ -12,6 +13,13 @@ pub(crate) fn vulkan_format(fourcc: Fourcc) -> Option<vk::Format> {
         Fourcc::Argb8888 | Fourcc::Xrgb8888 => Some(vk::Format::B8G8R8A8_UNORM),
         Fourcc::Abgr8888 => Some(vk::Format::R8G8B8A8_UNORM),
         _ => None,
+    }
+}
+
+pub(crate) fn texture_alpha(fourcc: Fourcc) -> TextureAlpha {
+    match fourcc {
+        Fourcc::Xrgb8888 => TextureAlpha::Opaque,
+        _ => TextureAlpha::Premultiplied,
     }
 }
 

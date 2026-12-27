@@ -45,8 +45,16 @@ pub(crate) struct ImportedImage {
 }
 
 impl ImportedImage {
+    pub(crate) fn allocated_bytes(&self) -> usize {
+        self.texture.allocatedSize()
+    }
+
     pub(crate) fn texture(&self) -> &ProtocolObject<dyn MTLTexture> {
         &self.texture
+    }
+
+    pub(crate) fn texture_handle(&self) -> Retained<ProtocolObject<dyn MTLTexture>> {
+        self.texture.clone()
     }
 }
 

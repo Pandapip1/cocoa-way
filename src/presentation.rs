@@ -207,6 +207,7 @@ pub enum RootlessRenderOutcome {
 pub fn render_rootless_window(
     rootless: &mut RootlessWindow,
     popups: &[smithay::wayland::shell::xdg::PopupSurface],
+    dmabufs: Option<&crate::dmabuf::DmabufHost>,
 ) -> RootlessRenderOutcome {
     use smithay::reexports::wayland_server::Resource;
 
@@ -262,8 +263,8 @@ pub fn render_rootless_window(
         rootless.last_geometry = geometry_key;
     }
     let mut rendered =
-        render_toplevel_tree(&mut rootless.renderer, &rootless.toplevel, (0, 0), scale);
-    rendered += render_toplevel_popups(&mut rootless.renderer, root_surface, popups, (0, 0), scale);
+        render_toplevel_tree(&mut rootless.renderer, &rootless.toplevel, (0, 0), scale, dmabufs);
+    rendered += render_toplevel_popups(&mut rootless.renderer, root_surface, popups, (0, 0), scale, dmabufs);
 
     let deferred = toplevel_has_pending_buffer_uploads(&rootless.toplevel, popups);
     if deferred {
@@ -334,6 +335,7 @@ pub fn render_toplevel_tree(
     toplevel: &smithay::wayland::shell::xdg::ToplevelSurface,
     window_origin: (i32, i32),
     scale: f64,
+    dmabufs: Option<&crate::dmabuf::DmabufHost>,
 ) -> usize {
     // xdg_surface.window_geometry excludes client-side shadows and other
     // out-of-window buffers. Map that geometry, rather than the raw root
@@ -346,7 +348,7 @@ pub fn render_toplevel_tree(
             )
         })
         .unwrap_or(window_origin);
-    render_surface_tree(renderer, toplevel.wl_surface(), root_origin, scale)
+    render_surface_tree(renderer, toplevel.wl_surface(), root_origin, scale, dmabufs)
 }
 
 pub fn render_toplevel_popups(
@@ -355,6 +357,7 @@ pub fn render_toplevel_popups(
     popups: &[smithay::wayland::shell::xdg::PopupSurface],
     window_origin: (i32, i32),
     scale: f64,
+    dmabufs: Option<&crate::dmabuf::DmabufHost>,
 ) -> usize {
     let mut rendered = 0;
     for popup in popups {
@@ -372,6 +375,7 @@ pub fn render_toplevel_popups(
                 window_origin.1 + popup_location.y,
             ),
             scale,
+            dmabufs,
         );
     }
     rendered
@@ -592,6 +596,7 @@ fn render_surface_tree(
     root: &smithay::reexports::wayland_server::protocol::wl_surface::WlSurface,
     origin: (i32, i32),
     scale: f64,
+    dmabufs: Option<&crate::dmabuf::DmabufHost>,
 ) -> usize {
     use crate::metal_renderer::PixelDrawResult;
     use smithay::reexports::wayland_server::Resource;
@@ -642,6 +647,41 @@ fn render_surface_tree(
             let damage = std::mem::take(&mut current.damage);
             match buffer_assignment {
                 Some(BufferAssignment::NewBuffer(buffer)) => {
+                    if let Ok(dmabuf) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
+                        let size = dmabuf.size();
+                        let result = match (
+                            mapping.geometry((size.w, size.h), scale),
+                            dmabufs.and_then(|host| host.image(dmabuf)),
+                        ) {
+                            (Some(geometry), Some(image)) => renderer.draw_imported(
+                                &surface_id,
+                                &buffer,
+                                image,
+                                crate::dmabuf::texture_alpha(dmabuf.format().code),
+                                x,
+                                y,
+                                geometry,
+                            ),
+                            (geometry, image) => {
+                                log::warn!(
+                                    "DMABUF: commit rejected for {surface_id:?}: geometry {}, imported image {}",
+                                    if geometry.is_some() { "valid" } else { "invalid" },
+                                    if image.is_some() { "present" } else { "missing" },
+                                );
+                                PixelDrawResult::Rejected
+                            }
+                        };
+                        rendered += finish_buffer_upload(
+                            current,
+                            buffer,
+                            damage,
+                            result,
+                            || renderer.discard_trace_frame(),
+                            || renderer.draw_from_cache(&surface_id, x, y, scale, mapping),
+                            |buffer| renderer.release_when_frame_completes(buffer),
+                        );
+                        return;
+                    }
                     let buffer_scale = current.buffer_scale.max(1);
                     let buffer_id = buffer.id();
                     // Read immutable protocol metadata only. Do not touch client

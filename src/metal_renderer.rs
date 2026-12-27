@@ -4,13 +4,14 @@ use objc2_foundation::{NSError, NSString};
 use objc2_metal::*;
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use smithay::reexports::wayland_server::backend::ObjectId;
+use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
 use smithay::reexports::wayland_server::protocol::wl_shm::Format;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use winit::window::Window;
 
 #[path = "texture_lifetime.rs"]
@@ -103,7 +104,40 @@ unsafe fn slice_bytes<T>(v: &[T]) -> NonNull<c_void> {
     unsafe { NonNull::new_unchecked(v.as_ptr() as *mut c_void) }
 }
 
+/// Items whose frame has completed on the GPU, handed to the thread that owns them.
+pub(crate) struct CompletedReleases<T>(Arc<Mutex<Vec<T>>>);
+
+impl<T> Default for CompletedReleases<T> {
+    fn default() -> Self {
+        Self(Arc::default())
+    }
+}
+
+impl<T> Clone for CompletedReleases<T> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl<T> CompletedReleases<T> {
+    pub(crate) fn publish(&self, items: Vec<T>) {
+        self.0.lock().unwrap().extend(items);
+    }
+
+    pub(crate) fn take(&self) -> Vec<T> {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+struct ImportedResource {
+    texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    buffer_id: ObjectId,
+    alpha: TextureAlpha,
+    reservation: Arc<TextureReservation>,
+}
+
 struct FrameState {
+    releases: RefCell<Vec<WlBuffer>>,
     drawable: Retained<ProtocolObject<dyn CAMetalDrawable>>,
     command_buffer: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
     encoder: Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>,
@@ -294,6 +328,8 @@ pub struct MetalRenderer {
     frame_gate: Arc<FrameGate>,
     // surface ObjectId → cached GPU texture
     texture_cache: Rc<TextureCache>,
+    imported: RefCell<HashMap<ObjectId, ImportedResource>>,
+    completed_buffers: CompletedReleases<WlBuffer>,
     texture_budget: Arc<TextureBudget>,
     budget_wake: Arc<BudgetWake>,
     allocation_warning: Cell<bool>,
@@ -383,6 +419,8 @@ impl MetalRenderer {
                 frame: RefCell::new(None),
                 frame_gate: Arc::new(FrameGate::default()),
                 texture_cache: new_texture_cache(),
+                imported: RefCell::new(HashMap::new()),
+                completed_buffers: CompletedReleases::default(),
                 texture_budget: TextureBudget::shared(),
                 budget_wake,
                 allocation_warning: Cell::new(false),
@@ -490,6 +528,9 @@ impl MetalRenderer {
 
     /// Begin a frame: set clear colour, acquire drawable, start the render pass.
     pub fn clear(&self, r: f32, g: f32, b: f32, a: f32) -> bool {
+        for buffer in self.completed_buffers.take() {
+            buffer.release();
+        }
         let mut frame_slot = self.frame.borrow_mut();
         // Drop any leftover frame state from a previous incomplete frame.
         *frame_slot = None;
@@ -553,6 +594,7 @@ impl MetalRenderer {
         };
 
         *frame_slot = Some(FrameState {
+            releases: RefCell::new(Vec::new()),
             drawable,
             command_buffer: cmd_buf,
             encoder,
@@ -570,10 +612,14 @@ impl MetalRenderer {
             frame.encoder.endEncoding();
             let lifetime = frame.lifetime.clone();
             let window = self.window.clone();
+            let completed_buffers = self.completed_buffers.clone();
+            let releases = std::mem::take(&mut *frame.releases.borrow_mut());
             let completed = block2::RcBlock::new(
                 move |_command_buffer: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                     // Always release ownership, including GPU errors and tracing-disabled runs.
-                    if lifetime.complete() {
+                    let release_buffers = !releases.is_empty();
+                    completed_buffers.publish(releases.clone());
+                    if lifetime.complete() || release_buffers {
                         window.request_redraw();
                     }
                 },
@@ -689,6 +735,82 @@ impl MetalRenderer {
 
     pub fn evict_texture(&self, surface_id: &ObjectId) {
         self.texture_cache.borrow_mut().remove(surface_id);
+        self.imported.borrow_mut().remove(surface_id);
+    }
+
+    /// Hold a dma-buf's wl_buffer until the GPU has finished the frame that samples it.
+    pub(crate) fn release_when_frame_completes(&self, buffer: &WlBuffer) {
+        match self.frame.borrow().as_ref() {
+            Some(frame) => frame.releases.borrow_mut().push(buffer.clone()),
+            None => buffer.release(),
+        }
+    }
+
+    /// Sample an imported texture directly. It is charged at the full size of the
+    /// allocation behind it, for as long as any frame still reads it.
+    pub(crate) fn draw_imported(
+        &self,
+        surface_id: &ObjectId,
+        buffer: &WlBuffer,
+        image: &crate::dmabuf::ImportedImage,
+        alpha: TextureAlpha,
+        x: i32,
+        y: i32,
+        geometry: DrawGeometry,
+    ) -> PixelDrawResult {
+        use smithay::reexports::wayland_server::Resource;
+        if geometry.width <= 0 || geometry.height <= 0 {
+            return PixelDrawResult::Rejected;
+        }
+        let frame_ref = self.frame.borrow();
+        let Some(frame) = frame_ref.as_ref() else {
+            self.frame_gate.defer_redraw();
+            return PixelDrawResult::Deferred;
+        };
+        let mut imported = self.imported.borrow_mut();
+        let buffer_id = buffer.id();
+        if !imported
+            .get(surface_id)
+            .is_some_and(|entry| entry.buffer_id == buffer_id)
+        {
+            let bytes = image.allocated_bytes();
+            if bytes == 0 {
+                log::warn!("DMABUF: imported texture reports an empty allocation");
+                return PixelDrawResult::Rejected;
+            }
+            let reservation = match self.texture_budget.try_reserve_replacing(
+                bytes,
+                &self.budget_wake,
+                None,
+            ) {
+                Ok(reservation) => reservation,
+                Err(BudgetError::Pressure) => {
+                    self.texture_budget.defer(&self.budget_wake);
+                    return PixelDrawResult::Deferred;
+                }
+                Err(denial) => {
+                    log::warn!(
+                        "DMABUF: texture admission rejected ({bytes} bytes, {denial:?}); {}",
+                        self.texture_budget.describe(&self.budget_wake)
+                    );
+                    return PixelDrawResult::Rejected;
+                }
+            };
+            self.texture_cache.borrow_mut().remove(surface_id);
+            imported.insert(
+                surface_id.clone(),
+                ImportedResource {
+                    texture: image.texture_handle(),
+                    buffer_id,
+                    alpha,
+                    reservation,
+                },
+            );
+        }
+        let entry = imported.get(surface_id).unwrap();
+        frame.lifetime.retain_reservation(&entry.reservation);
+        self.encode_pixels(frame, &entry.texture, x, y, geometry, entry.alpha);
+        PixelDrawResult::Drawn
     }
 
     pub fn cached_surface_size(&self, surface_id: &ObjectId) -> Option<(i32, i32)> {
@@ -709,6 +831,19 @@ impl MetalRenderer {
         scale: f64,
         mapping: SurfaceMapping,
     ) -> bool {
+        if let Some(entry) = self.imported.borrow().get(surface_id) {
+            let frame_ref = self.frame.borrow();
+            let Some(frame) = frame_ref.as_ref() else {
+                return false;
+            };
+            let size = (entry.texture.width() as i32, entry.texture.height() as i32);
+            let Some(geometry) = mapping.geometry(size, scale) else {
+                return false;
+            };
+            frame.lifetime.retain_reservation(&entry.reservation);
+            self.encode_pixels(frame, &entry.texture, phys_x, phys_y, geometry, entry.alpha);
+            return true;
+        }
         let mut cache = self.texture_cache.borrow_mut();
         let Some(entry) = cache.get_mut(surface_id) else {
             return false;
@@ -811,6 +946,7 @@ impl MetalRenderer {
         if tex_w <= 0 || tex_h <= 0 {
             return Err(PixelDrawResult::Rejected);
         }
+        self.imported.borrow_mut().remove(surface_id);
         let frame = self
             .frame
             .borrow()
