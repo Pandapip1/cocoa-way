@@ -12,12 +12,13 @@ lock="$here/smithay.Cargo.lock"
 
 check() { # commit -> rc, log in $QD_GCROOTS/log
   local commit=$1 wt="$repo/.worktrees/prove-$1"
+  # A cancelled earlier run leaves its own prove-<commit> worktree behind; this script owns that name.
+  git -C "$repo" worktree remove --force "$wt" 2>/dev/null
   git -C "$repo" worktree add --detach "$wt" "$commit" >/dev/null || return 2
+  trap 'git -C "$repo" worktree remove --force "$wt"' RETURN
   nix build --impure --out-link "$QD_GCROOTS/result-$commit" -L --expr \
     "import $here/smithay-check.nix { src = $wt; lock = $lock; }" >"$QD_GCROOTS/log" 2>&1
-  local rc=$?
-  git -C "$repo" worktree remove --force "$wt"
-  return $rc
+  return $?
 }
 
 check "$1" || { tail -40 "$QD_GCROOTS/log"; echo "FAIL: base $1 does not pass"; exit 1; }
