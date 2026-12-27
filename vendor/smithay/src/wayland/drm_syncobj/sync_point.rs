@@ -9,7 +9,7 @@ use std::{
     },
 };
 
-use super::{default_to_drm, SyncTimeline};
+use super::SyncTimeline;
 #[cfg(feature = "backend_drm")]
 use super::DrmTimeline;
 use crate::backend::renderer::sync::{Fence, Interrupted};

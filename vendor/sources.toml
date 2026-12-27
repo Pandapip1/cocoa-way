@@ -20,4 +20,4 @@ patches = [
     "patches/smithay/protocol-robustness.patch",
     "patches/smithay/syncobj-backend.patch",
 ]
-tree_sha256 = ""
+tree_sha256 = "3c325daa395b8b2ce81cd421d66aefd8be01ad7b6e69a8af0e84979aed418be2"
