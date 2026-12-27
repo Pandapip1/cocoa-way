@@ -918,7 +918,7 @@ index 6b19cac3..84c83ca0 100644
 +    }
 +}
 diff --git a/src/wayland/drm_syncobj/sync_point.rs b/src/wayland/drm_syncobj/sync_point.rs
-index 7b6a8ea0..e9e801f8 100644
+index 7b6a8ea0..d10f8362 100644
 --- a/src/wayland/drm_syncobj/sync_point.rs
 +++ b/src/wayland/drm_syncobj/sync_point.rs
 @@ -1,176 +1,77 @@
@@ -937,7 +937,7 @@ index 7b6a8ea0..e9e801f8 100644
  };
  
 -use crate::backend::drm::{DrmDeviceFd, WeakDrmDeviceFd};
-+use super::{default_to_drm, SyncTimeline};
++use super::SyncTimeline;
 +#[cfg(feature = "backend_drm")]
 +use super::DrmTimeline;
  use crate::backend::renderer::sync::{Fence, Interrupted};
