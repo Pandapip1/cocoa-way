@@ -18,5 +18,6 @@ patches = [
     "patches/smithay/standalone.patch",
     "patches/smithay/darwin-sealed-file.patch",
     "patches/smithay/protocol-robustness.patch",
+    "patches/smithay/syncobj-backend.patch",
 ]
-tree_sha256 = "03dbb3ad340e3d2be71e599c1df59666a2236ed11330b54d20102b42e80c3472"
+tree_sha256 = ""
