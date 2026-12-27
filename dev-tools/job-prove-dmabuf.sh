@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
+# QD_AFTER=8000azo-mac-cocoa-way-kk-pinned-build
 # QD_PAUSE=rerun
-# QD_EST_MIN=60
+# QD_EST_MIN=120
 # QD_MEM_MB=3000
 # QD_THREADS=2-3
-# Two full cargo builds of cocoa-way (parent state, HEAD): slow lane.
+# One cargo build per parent state plus HEAD: slow lane. Tests run on KosmicKrisp built at dev-tools/kk-pin.
+set -uo pipefail
 cd "$HOME"/Projects/forks/cocoa-way
-dev-tools/prove-dmabuf.sh dbaaab52ac0609d8efa477e945ef17b7fd43c9f5
+pin=$(cat "$HOME"/Projects/forks/mesa/.worktrees/dev-tools/kk-dev-tools/nixpkgs.pin)
+nix build --out-link "$QD_GCROOTS/vulkan-loader" "$pin#vulkan-loader" || exit 2
+export DYLD_FALLBACK_LIBRARY_PATH="$QD_GCROOTS/vulkan-loader/lib"
+VK_DRIVER_FILES=$(dev-tools/kk-icd.sh) || exit 2
+export VK_DRIVER_FILES
+dev-tools/prove-dmabuf.sh a2e0bb21e7561e07da0b4c78119e9a006e81b8d9 871fdb86eabfe0f756d6d7f073eebe15780a40a8
