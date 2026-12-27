@@ -16,6 +16,6 @@ pkgs.rustPlatform.buildRustPackage {
   checkNoDefaultFeatures = true;
   checkFeatures = features;
   nativeBuildInputs = [ pkgs.pkg-config ];
-  buildInputs = [ pkgs.libdrm ];
+  buildInputs = [ pkgs.libdrm pkgs.libxkbcommon ];
   doCheck = true;
 }
