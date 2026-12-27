@@ -5,6 +5,8 @@
 
 #[path = "../src/display_link.rs"]
 mod display_link;
+#[path = "../src/dmabuf/mod.rs"]
+mod dmabuf;
 #[path = "../src/latency_trace.rs"]
 mod latency_trace;
 #[path = "../src/layout.rs"]

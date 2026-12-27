@@ -648,6 +648,7 @@ fn render_surface_tree(
             match buffer_assignment {
                 Some(BufferAssignment::NewBuffer(buffer)) => {
                     if let Ok(dmabuf) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
+                        use smithay::backend::allocator::Buffer as _;
                         let release_point = || {
                             states
                                 .cached_state
