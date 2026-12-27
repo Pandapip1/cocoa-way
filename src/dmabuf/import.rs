@@ -6,7 +6,7 @@ use std::{
 
 use ash::vk;
 use objc2::{rc::Retained, runtime::ProtocolObject};
-use objc2_metal::MTLTexture;
+use objc2_metal::{MTLResource, MTLTexture};
 use smithay::backend::allocator::{Buffer, Fourcc, dmabuf::Dmabuf};
 
 use super::{
@@ -171,7 +171,9 @@ impl VulkanHost {
             .image(image)
             .plane(vk::ImageAspectFlags::PLANE_0);
         let mut info = vk::ExportMetalObjectsInfoEXT::default().push_next(&mut texture);
-        unsafe { self.metal_objects().export_metal_objects(&mut info) };
+        unsafe {
+            (self.metal_objects().fp().export_metal_objects_ext)(self.device().handle(), &mut info)
+        };
         let raw = texture.mtl_texture.cast::<ProtocolObject<dyn MTLTexture>>();
         unsafe { Retained::retain(raw) }.ok_or(ImportError::NoMetalTexture)
     }
