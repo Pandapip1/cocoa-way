@@ -1,3 +1,4 @@
+mod acquire;
 mod format;
 mod global;
 mod import;

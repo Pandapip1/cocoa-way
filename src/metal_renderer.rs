@@ -1863,6 +1863,20 @@ mod tests {
     }
 
     #[test]
+    fn explicit_sync_buffers_are_released_by_their_point_and_never_by_wl_buffer_release() {
+        use super::{Release, release_for, split_releases};
+        assert!(matches!(release_for("buffer", Some(7u64)), Release::Point(7)));
+        assert!(matches!(release_for("buffer", None::<u64>), Release::Buffer("buffer")));
+        let (buffers, points) = split_releases(vec![
+            release_for("a", None),
+            release_for("b", Some(2u64)),
+            release_for("c", None),
+        ]);
+        assert_eq!(buffers, ["a", "c"]);
+        assert_eq!(points, [2]);
+    }
+
+    #[test]
     fn texture_budget_includes_standalone_page_padding_and_checks_overflow() {
         use super::{MTLSizeAndAlign, texture_reservation_bytes};
         assert_eq!(
