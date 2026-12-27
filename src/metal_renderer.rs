@@ -5,6 +5,7 @@ use objc2_metal::*;
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use smithay::reexports::wayland_server::backend::ObjectId;
 use smithay::reexports::wayland_server::protocol::wl_buffer::WlBuffer;
+use smithay::wayland::drm_syncobj::DrmSyncPoint;
 use smithay::reexports::wayland_server::protocol::wl_shm::Format;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -129,6 +130,35 @@ impl<T> CompletedReleases<T> {
     }
 }
 
+/// How a drawn dma-buf is handed back to its client.
+pub(crate) enum Release<B, P> {
+    /// wl_buffer.release, for buffers committed without explicit sync
+    Buffer(B),
+    /// The release point, for buffers committed with explicit sync; they never get wl_buffer.release
+    Point(P),
+}
+
+fn release_for<B, P>(buffer: B, point: Option<P>) -> Release<B, P> {
+    match point {
+        Some(point) => Release::Point(point),
+        None => Release::Buffer(buffer),
+    }
+}
+
+fn split_releases<B, P>(releases: Vec<Release<B, P>>) -> (Vec<B>, Vec<P>) {
+    let mut buffers = Vec::new();
+    let mut points = Vec::new();
+    for release in releases {
+        match release {
+            Release::Buffer(buffer) => buffers.push(buffer),
+            Release::Point(point) => points.push(point),
+        }
+    }
+    (buffers, points)
+}
+
+type DmabufRelease = Release<WlBuffer, DrmSyncPoint<crate::dmabuf::VulkanTimeline>>;
+
 /// Held wl_buffers are released by `clear()`, so their frame must be followed by a redraw.
 fn completion_needs_redraw(gate_requested: bool, holds_buffers: bool) -> bool {
     gate_requested || holds_buffers
@@ -142,7 +172,7 @@ struct ImportedResource {
 }
 
 struct FrameState {
-    releases: RefCell<Vec<WlBuffer>>,
+    releases: RefCell<Vec<DmabufRelease>>,
     drawable: Retained<ProtocolObject<dyn CAMetalDrawable>>,
     command_buffer: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
     encoder: Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>,
@@ -618,12 +648,17 @@ impl MetalRenderer {
             let lifetime = frame.lifetime.clone();
             let window = self.window.clone();
             let completed_buffers = self.completed_buffers.clone();
-            let releases = std::mem::take(&mut *frame.releases.borrow_mut());
+            let (buffers, points) = split_releases(std::mem::take(&mut *frame.releases.borrow_mut()));
             let completed = block2::RcBlock::new(
                 move |_command_buffer: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                     // Always release ownership, including GPU errors and tracing-disabled runs.
-                    let holds_buffers = !releases.is_empty();
-                    completed_buffers.publish(releases.clone());
+                    for point in &points {
+                        if let Err(error) = point.signal() {
+                            log::warn!("DMABUF: signalling a release point failed: {error}");
+                        }
+                    }
+                    let holds_buffers = !buffers.is_empty();
+                    completed_buffers.publish(buffers.clone());
                     if completion_needs_redraw(lifetime.complete(), holds_buffers) {
                         window.request_redraw();
                     }
@@ -744,10 +779,19 @@ impl MetalRenderer {
     }
 
     /// Hold a dma-buf's wl_buffer until the GPU has finished the frame that samples it.
-    pub(crate) fn release_when_frame_completes(&self, buffer: &WlBuffer) {
-        match self.frame.borrow().as_ref() {
-            Some(frame) => frame.releases.borrow_mut().push(buffer.clone()),
-            None => buffer.release(),
+    pub(crate) fn release_when_frame_completes(
+        &self,
+        buffer: &WlBuffer,
+        point: Option<DrmSyncPoint<crate::dmabuf::VulkanTimeline>>,
+    ) {
+        match (self.frame.borrow().as_ref(), release_for(buffer.clone(), point)) {
+            (Some(frame), release) => frame.releases.borrow_mut().push(release),
+            (None, Release::Buffer(buffer)) => buffer.release(),
+            (None, Release::Point(point)) => {
+                if let Err(error) = point.signal() {
+                    log::warn!("DMABUF: signalling a release point failed: {error}");
+                }
+            }
         }
     }
 

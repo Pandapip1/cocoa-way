@@ -294,6 +294,42 @@ impl PointerAxisTracker {
 }
 
 impl AppState {
+    /// Hold the commit until the client's acquire point has signalled.
+    fn block_on_acquire_point(&mut self, surface: &WlSurface) {
+        let acquire_point = smithay::wayland::compositor::with_states(surface, |states| {
+            states
+                .cached_state
+                .get::<smithay::wayland::drm_syncobj::DrmSyncobjCachedState<crate::dmabuf::VulkanTimeline>>()
+                .pending()
+                .acquire_point
+                .clone()
+        });
+        let (Some(acquire_point), Some(client)) = (acquire_point, surface.client()) else {
+            return;
+        };
+        match acquire_point.eventfd() {
+            Ok(fd) => {
+                let loop_signal = self.loop_signal.clone();
+                crate::dmabuf::watch(fd.clone(), move || {
+                    if loop_signal
+                        .send(crate::messages::CompositorMessage::AcquireSignalled(client))
+                        .is_err()
+                    {
+                        log::warn!("DMABUF: compositor loop closed before an acquire point signalled");
+                    }
+                });
+                smithay::wayland::compositor::add_blocker(surface, crate::dmabuf::AcquireBlocker::new(fd));
+            }
+            Err(error) => log::warn!("DMABUF: acquire point wait fd failed for {:?}: {error}", surface.id()),
+        }
+    }
+
+    pub fn acquire_signalled(&mut self, client: &Client) {
+        let display_handle = self.display_handle.clone();
+        self.client_compositor_state(client)
+            .blocker_cleared(self, &display_handle);
+    }
+
     pub fn new(
         display_handle: &DisplayHandle,
         scale_factor: f64,
@@ -1454,8 +1490,10 @@ impl CompositorHandler for AppState {
             .expect("Client data missing");
         &client_data.compositor_state
     }
-    fn new_surface(&mut self, _surface: &WlSurface) {
-        // No-op: pre-commit hook logging removed to avoid 60fps log spam
+    fn new_surface(&mut self, surface: &WlSurface) {
+        smithay::wayland::compositor::add_pre_commit_hook::<Self, _>(surface, |state, _dh, surface| {
+            state.block_on_acquire_point(surface);
+        });
     }
     fn commit(&mut self, surface: &WlSurface) {
         let commit_arrived_at = self

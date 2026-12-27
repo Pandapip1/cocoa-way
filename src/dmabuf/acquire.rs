@@ -1,3 +1,63 @@
+use std::{os::fd::OwnedFd, sync::Arc};
+
+use smithay::{
+    reexports::rustix::{
+        event::{PollFd, PollFlags, poll},
+        io::Errno,
+        time::Timespec,
+    },
+    wayland::compositor::{Blocker, BlockerState},
+};
+
+const NO_WAIT: Timespec = Timespec {
+    tv_sec: 0,
+    tv_nsec: 0,
+};
+
+/// Holds a commit back until its acquire point has signalled the wait fd.
+#[derive(Debug)]
+pub(crate) struct AcquireBlocker {
+    fd: Arc<OwnedFd>,
+}
+
+impl AcquireBlocker {
+    pub(crate) fn new(fd: Arc<OwnedFd>) -> Self {
+        Self { fd }
+    }
+}
+
+impl Blocker for AcquireBlocker {
+    fn state(&self) -> BlockerState {
+        let mut fds = [PollFd::new(&*self.fd, PollFlags::IN)];
+        match poll(&mut fds, Some(&NO_WAIT)) {
+            Ok(0) => BlockerState::Pending,
+            Ok(_) => BlockerState::Released,
+            Err(error) => {
+                log::warn!("DMABUF: acquire wait fd cannot be polled: {error}");
+                BlockerState::Cancelled
+            }
+        }
+    }
+}
+
+/// Runs `wake` on a helper thread once `fd` becomes readable.
+pub(crate) fn watch(fd: Arc<OwnedFd>, wake: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        let mut fds = [PollFd::new(&*fd, PollFlags::IN)];
+        loop {
+            match poll(&mut fds, None) {
+                Err(Errno::INTR) => continue,
+                Ok(_) => break,
+                Err(error) => {
+                    log::warn!("DMABUF: acquire wait fd cannot be polled: {error}");
+                    break;
+                }
+            }
+        }
+        wake();
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Arc, mpsc};

@@ -4566,6 +4566,9 @@ fn create_event_handler(
                         }
                     }
                 }
+                CompositorMessage::AcquireSignalled(client) => {
+                    state.acquire_signalled(&client);
+                }
                 CompositorMessage::SurfaceDestroyed(surface_id) => {
                     renderer.evict_texture(&surface_id);
                     for window in rootless_windows.values_mut() {

@@ -10,6 +10,7 @@ pub enum CompositorMessage {
         pasteboard_change_count: isize,
         payload: crate::state::ClipboardPayload,
     },
+    AcquireSignalled(smithay::reexports::wayland_server::Client),
     Maximize(bool),
     Fullscreen(bool),
     RootlessToplevelCreated(smithay::reexports::wayland_server::backend::ObjectId),

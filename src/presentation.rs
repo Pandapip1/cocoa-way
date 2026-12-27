@@ -648,6 +648,16 @@ fn render_surface_tree(
             match buffer_assignment {
                 Some(BufferAssignment::NewBuffer(buffer)) => {
                     if let Ok(dmabuf) = smithay::wayland::dmabuf::get_dmabuf(&buffer) {
+                        let release_point = || {
+                            states
+                                .cached_state
+                                .get::<smithay::wayland::drm_syncobj::DrmSyncobjCachedState<
+                                    crate::dmabuf::VulkanTimeline,
+                                >>()
+                                .current()
+                                .release_point
+                                .take()
+                        };
                         let size = dmabuf.size();
                         let result = match (
                             mapping.geometry((size.w, size.h), scale),
@@ -678,7 +688,7 @@ fn render_surface_tree(
                             result,
                             || renderer.discard_trace_frame(),
                             || renderer.draw_from_cache(&surface_id, x, y, scale, mapping),
-                            |buffer| renderer.release_when_frame_completes(buffer),
+                            |buffer| renderer.release_when_frame_completes(buffer, release_point()),
                         );
                         return;
                     }
