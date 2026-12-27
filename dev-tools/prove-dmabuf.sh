@@ -9,7 +9,7 @@ cd "$root" || exit 2
 head_commit=$1
 shift
 for commit in "$@"; do
-  wt=.worktrees/dmabuf-prove-parent
+  wt=.worktrees/dmabuf-prove-parent-${QD_JOB:?run inside a queue job}
   git worktree add --detach "$wt" "$commit" >/dev/null || exit 2
   (cd "$wt" && cargo test dmabuf::) >"$wt.log" 2>&1
   parent_rc=$?
@@ -22,7 +22,7 @@ for commit in "$@"; do
   if [ "$compile_error" -eq 0 ]; then echo "FAIL: build failed at $commit, but not on a Rust compile error"; exit 1; fi
   echo "ok: dmabuf tests fail at $commit (rc $parent_rc)"
 done
-wt=.worktrees/dmabuf-prove-head
+wt=.worktrees/dmabuf-prove-head-${QD_JOB:?run inside a queue job}
 git worktree add --detach "$wt" "$head_commit" >/dev/null || exit 2
 (cd "$wt" && cargo test dmabuf::)
 head_rc=$?
