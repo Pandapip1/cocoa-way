@@ -12,11 +12,15 @@ tools="$mesa/.worktrees/dev-tools/kk-dev-tools"
 : "${QD_GCROOTS:?run inside a queue job}"
 # kk-pin line 1: the kk-dmabuf commit; the other lines are kk-physical-device-drm commits cherry-picked on top, in order, never pushed.
 [ -d "$wt" ] || git -C "$mesa" worktree add --detach "$wt" "$pin" >&2
-if ! git -C "$wt" merge-base --is-ancestor "$pin" HEAD || [ "$(git -C "$wt" rev-list --count "$pin"..HEAD)" -ne $(( ${#pins[@]} - 1 )) ]; then
+# The worktree is reused only when it is exactly what this pin file produced: same pin file, same resulting commit.
+state_file="$(git -C "$wt" rev-parse --absolute-git-dir)/kk-pin-applied"
+pin_hash=$(shasum -a 256 "$here/kk-pin" | cut -d' ' -f1)
+if [ "$(cat "$state_file" 2>/dev/null)" != "$pin_hash $(git -C "$wt" rev-parse HEAD)" ]; then
   git -C "$wt" checkout --detach "$pin" >&2
   for commit in "${pins[@]:1}"; do
     git -C "$wt" cherry-pick "$commit" >&2 || { git -C "$wt" status --short >&2; git -C "$wt" cherry-pick --abort; echo "cherry-pick of $commit conflicts" >&2; exit 2; }
   done
+  echo "$pin_hash $(git -C "$wt" rev-parse HEAD)" > "$state_file"
 fi
 [ -f "$wt/build/build.ninja" ] || "$tools/setup.sh" "$wt" >&2
 "$tools/env.sh" meson compile -C "$wt/build" -j "${QD_NCPU:?}" vulkan_kosmickrisp kosmickrisp_mesa_devenv_icd >&2
