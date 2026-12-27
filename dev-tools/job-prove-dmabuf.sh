@@ -13,6 +13,7 @@ for out in pkg-config:pkgconf libxkbcommon.dev:xkbcommon-dev libxkbcommon:xkbcom
 done
 export PATH="$QD_GCROOTS/pkgconf/bin:$PATH"
 export PKG_CONFIG_PATH="$QD_GCROOTS/xkbcommon-dev/lib/pkgconfig"
+pkg-config --exists xkbcommon || { echo "setup: pkg-config cannot find xkbcommon: PATH=$PATH PKG_CONFIG_PATH=$PKG_CONFIG_PATH"; ls -l "$QD_GCROOTS"; exit 2; }
 export DYLD_FALLBACK_LIBRARY_PATH="$QD_GCROOTS/vulkan-loader/lib"
 VK_DRIVER_FILES=$(dev-tools/kk-icd.sh) || exit 2
 export VK_DRIVER_FILES
