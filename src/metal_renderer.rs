@@ -129,6 +129,11 @@ impl<T> CompletedReleases<T> {
     }
 }
 
+/// Held wl_buffers are released by `clear()`, so their frame must be followed by a redraw.
+fn completion_needs_redraw(gate_requested: bool, holds_buffers: bool) -> bool {
+    gate_requested || holds_buffers
+}
+
 struct ImportedResource {
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
     buffer_id: ObjectId,
@@ -617,9 +622,9 @@ impl MetalRenderer {
             let completed = block2::RcBlock::new(
                 move |_command_buffer: NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                     // Always release ownership, including GPU errors and tracing-disabled runs.
-                    let release_buffers = !releases.is_empty();
+                    let holds_buffers = !releases.is_empty();
                     completed_buffers.publish(releases.clone());
-                    if lifetime.complete() || release_buffers {
+                    if completion_needs_redraw(lifetime.complete(), holds_buffers) {
                         window.request_redraw();
                     }
                 },
