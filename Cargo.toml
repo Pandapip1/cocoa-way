@@ -50,6 +50,7 @@ tracing-subscriber = { version = "0.3.22", features = ["env-filter"] }
 [dev-dependencies]
 wayland-client = { version = "0.31", default-features = false }
 tempfile = "3.8"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 
 [build-dependencies]
 cc = "1"
