@@ -1,3 +1,169 @@
+use std::{ffi::CStr, fmt};
+
+use ash::{ext, khr, vk};
+use smithay::backend::allocator::{Format, Fourcc};
+
+use super::format::{ModifierProps, advertised_formats, vulkan_format};
+
+const ADVERTISED_FOURCCS: [Fourcc; 3] = [Fourcc::Argb8888, Fourcc::Xrgb8888, Fourcc::Abgr8888];
+
+const REQUIRED_DEVICE_EXTENSIONS: [&CStr; 6] = [
+    ext::image_drm_format_modifier::NAME,
+    ext::external_memory_dma_buf::NAME,
+    khr::external_memory_fd::NAME,
+    khr::external_semaphore_fd::NAME,
+    ext::metal_objects::NAME,
+    khr::image_format_list::NAME,
+];
+
+const QUEUE_FAMILY: u32 = 0;
+const QUEUE_PRIORITIES: [f32; 1] = [1.0];
+
+#[derive(Debug)]
+pub(crate) enum VulkanError {
+    Load(ash::LoadingError),
+    Call(&'static str, vk::Result),
+    NoDevice,
+    MissingExtension(String),
+}
+
+impl fmt::Display for VulkanError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Load(error) => write!(f, "Vulkan loader not found: {error}"),
+            Self::Call(call, result) => write!(f, "{call} failed: {result}"),
+            Self::NoDevice => write!(f, "no Vulkan physical device"),
+            Self::MissingExtension(name) => write!(f, "device lacks {name}"),
+        }
+    }
+}
+
+pub(crate) struct VulkanHost {
+    _entry: ash::Entry,
+    instance: ash::Instance,
+    physical: vk::PhysicalDevice,
+    device: ash::Device,
+}
+
+impl VulkanHost {
+    pub(crate) fn open() -> Result<Self, VulkanError> {
+        let entry = unsafe { ash::Entry::load() }.map_err(VulkanError::Load)?;
+        let application = vk::ApplicationInfo::default().api_version(vk::API_VERSION_1_1);
+        let instance = unsafe {
+            entry.create_instance(
+                &vk::InstanceCreateInfo::default().application_info(&application),
+                None,
+            )
+        }
+        .map_err(|result| VulkanError::Call("vkCreateInstance", result))?;
+        match Self::open_device(&instance) {
+            Ok((physical, device)) => Ok(Self {
+                _entry: entry,
+                instance,
+                physical,
+                device,
+            }),
+            Err(error) => {
+                unsafe { instance.destroy_instance(None) };
+                Err(error)
+            }
+        }
+    }
+
+    fn open_device(
+        instance: &ash::Instance,
+    ) -> Result<(vk::PhysicalDevice, ash::Device), VulkanError> {
+        let physical = unsafe { instance.enumerate_physical_devices() }
+            .map_err(|result| VulkanError::Call("vkEnumeratePhysicalDevices", result))?
+            .into_iter()
+            .next()
+            .ok_or(VulkanError::NoDevice)?;
+        let available = unsafe { instance.enumerate_device_extension_properties(physical) }
+            .map_err(|result| VulkanError::Call("vkEnumerateDeviceExtensionProperties", result))?;
+        for required in REQUIRED_DEVICE_EXTENSIONS {
+            let present = available
+                .iter()
+                .any(|property| property.extension_name_as_c_str() == Ok(required));
+            if !present {
+                return Err(VulkanError::MissingExtension(
+                    required.to_string_lossy().into_owned(),
+                ));
+            }
+        }
+        let queues = [vk::DeviceQueueCreateInfo::default()
+            .queue_family_index(QUEUE_FAMILY)
+            .queue_priorities(&QUEUE_PRIORITIES)];
+        let extensions: Vec<_> = REQUIRED_DEVICE_EXTENSIONS
+            .iter()
+            .map(|name| name.as_ptr())
+            .collect();
+        let device = unsafe {
+            instance.create_device(
+                physical,
+                &vk::DeviceCreateInfo::default()
+                    .queue_create_infos(&queues)
+                    .enabled_extension_names(&extensions),
+                None,
+            )
+        }
+        .map_err(|result| VulkanError::Call("vkCreateDevice", result))?;
+        Ok((physical, device))
+    }
+
+    pub(crate) fn device_name(&self) -> String {
+        let properties = unsafe { self.instance.get_physical_device_properties(self.physical) };
+        properties
+            .device_name_as_c_str()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    }
+
+    fn modifier_props(&self, format: vk::Format) -> Vec<ModifierProps> {
+        let mut count_list = vk::DrmFormatModifierPropertiesListEXT::default();
+        let mut properties = vk::FormatProperties2::default().push_next(&mut count_list);
+        unsafe {
+            self.instance
+                .get_physical_device_format_properties2(self.physical, format, &mut properties)
+        };
+        let count = count_list.drm_format_modifier_count as usize;
+        let mut modifiers = vec![vk::DrmFormatModifierPropertiesEXT::default(); count];
+        let mut list = vk::DrmFormatModifierPropertiesListEXT::default()
+            .drm_format_modifier_properties(&mut modifiers);
+        let mut properties = vk::FormatProperties2::default().push_next(&mut list);
+        unsafe {
+            self.instance
+                .get_physical_device_format_properties2(self.physical, format, &mut properties)
+        };
+        modifiers
+            .iter()
+            .map(|modifier| ModifierProps {
+                modifier: modifier.drm_format_modifier,
+                plane_count: modifier.drm_format_modifier_plane_count,
+                features: modifier.drm_format_modifier_tiling_features,
+            })
+            .collect()
+    }
+
+    pub(crate) fn formats(&self) -> Vec<Format> {
+        let per_fourcc: Vec<_> = ADVERTISED_FOURCCS
+            .iter()
+            .filter_map(|fourcc| {
+                vulkan_format(*fourcc).map(|format| (*fourcc, self.modifier_props(format)))
+            })
+            .collect();
+        advertised_formats(&per_fourcc)
+    }
+}
+
+impl Drop for VulkanHost {
+    fn drop(&mut self) {
+        unsafe {
+            self.device.destroy_device(None);
+            self.instance.destroy_instance(None);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
