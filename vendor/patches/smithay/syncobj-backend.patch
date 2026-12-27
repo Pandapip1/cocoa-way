@@ -1,9 +1,9 @@
 diff --git a/src/wayland/drm_syncobj/drm.rs b/src/wayland/drm_syncobj/drm.rs
 new file mode 100644
-index 00000000..60c1fc8a
+index 00000000..3ca9667f
 --- /dev/null
 +++ b/src/wayland/drm_syncobj/drm.rs
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,253 @@
 +use std::{
 +    io,
 +    os::unix::io::{AsFd, BorrowedFd, OwnedFd},
@@ -58,27 +58,41 @@ index 00000000..60c1fc8a
 +    }
 +}
 +
-+/// DRM timeline syncobj
 +#[derive(Debug)]
-+pub struct DrmTimeline {
++struct DrmTimelineInner {
 +    timeline_fd: OwnedFd,
 +    dev_ctx: Mutex<DrmTimelineDeviceSpecific>,
++}
++
++/// DRM timeline syncobj
++#[derive(Clone, Debug)]
++pub struct DrmTimeline(Arc<DrmTimelineInner>);
++
++impl PartialEq for DrmTimeline {
++    fn eq(&self, other: &Self) -> bool {
++        Arc::ptr_eq(&self.0, &other.0)
++    }
 +}
 +
 +impl DrmTimeline {
 +    /// Import DRM timeline from file descriptor
 +    pub fn new(device: &DrmDeviceFd, fd: OwnedFd) -> io::Result<Self> {
 +        let dev_ctx = Mutex::new(DrmTimelineDeviceSpecific::import(fd.as_fd(), device)?);
-+        Ok(Self {
++        Ok(Self(Arc::new(DrmTimelineInner {
 +            timeline_fd: fd,
 +            dev_ctx,
-+        })
++        })))
++    }
++
++    /// Query the last signalled timeline point
++    pub fn query_signalled_point(&self) -> io::Result<u64> {
++        SyncTimeline::query_signalled_point(self)
 +    }
 +
 +    /// Import the timeline again on `device`, keeping the event fds that are still alive
 +    pub fn update_device(&self, device: &DrmDeviceFd) -> io::Result<()> {
-+        let mut ctx = self.dev_ctx.lock().unwrap();
-+        let mut new = DrmTimelineDeviceSpecific::import(self.timeline_fd.as_fd(), device)?;
++        let mut ctx = self.0.dev_ctx.lock().unwrap();
++        let mut new = DrmTimelineDeviceSpecific::import(self.0.timeline_fd.as_fd(), device)?;
 +        for (point, eventfd) in ctx
 +            .event_fds
 +            .iter()
@@ -92,7 +106,7 @@ index 00000000..60c1fc8a
 +    }
 +}
 +
-+impl SyncTimeline for DrmTimeline {
++impl SyncTimeline for DrmTimelineInner {
 +    fn query_signalled_point(&self) -> io::Result<u64> {
 +        let ctx = self.dev_ctx.lock().unwrap();
 +        let device = ctx
@@ -158,6 +172,32 @@ index 00000000..60c1fc8a
 +
 +    fn invalidate(&self) {
 +        self.dev_ctx.lock().unwrap().invalidate()
++    }
++}
++
++impl SyncTimeline for DrmTimeline {
++    fn query_signalled_point(&self) -> io::Result<u64> {
++        self.0.query_signalled_point()
++    }
++
++    fn signal(&self, point: u64) -> io::Result<()> {
++        self.0.signal(point)
++    }
++
++    fn wait(&self, point: u64, timeout_nsec: i64) -> io::Result<()> {
++        self.0.wait(point, timeout_nsec)
++    }
++
++    fn eventfd(&self, point: u64) -> io::Result<Arc<OwnedFd>> {
++        self.0.eventfd(point)
++    }
++
++    fn export_sync_file(&self, point: u64) -> io::Result<OwnedFd> {
++        self.0.export_sync_file(point)
++    }
++
++    fn invalidate(&self) {
++        self.0.invalidate()
 +    }
 +}
 +
