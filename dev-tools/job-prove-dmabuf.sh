@@ -8,9 +8,9 @@ set -uo pipefail
 cd "$HOME"/Projects/forks/cocoa-way
 pin=$(cat "$HOME"/Projects/forks/mesa/.worktrees/dev-tools/kk-dev-tools/nixpkgs.pin)
 nix build --out-link "$QD_GCROOTS/vulkan-loader" "$pin#vulkan-loader" || exit 2
-for out in pkg-config:pkgconf libxkbcommon.dev:xkbcommon-dev libxkbcommon:xkbcommon; do
-  nix build --out-link "$QD_GCROOTS/${out#*:}" "$pin#${out%%:*}" || exit 2
-done
+# nix build names the root of a non-default output <link>-<output>: xkbcommon (out) and xkbcommon-dev (dev).
+nix build --out-link "$QD_GCROOTS/pkgconf" "$pin#pkg-config" || exit 2
+nix build --out-link "$QD_GCROOTS/xkbcommon" "$pin#libxkbcommon^dev,out" || exit 2
 export PATH="$QD_GCROOTS/pkgconf/bin:$PATH"
 export PKG_CONFIG_PATH="$QD_GCROOTS/xkbcommon-dev/lib/pkgconfig"
 pkg-config --exists xkbcommon || { echo "setup: pkg-config cannot find xkbcommon: PATH=$PATH PKG_CONFIG_PATH=$PKG_CONFIG_PATH"; ls -l "$QD_GCROOTS"; exit 2; }
