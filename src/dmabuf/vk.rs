@@ -26,6 +26,7 @@ pub(crate) enum VulkanError {
     Call(&'static str, vk::Result),
     NoDevice,
     NoRenderDevice,
+    Feedback(std::io::Error),
     MissingExtension(String),
 }
 
@@ -35,6 +36,7 @@ impl fmt::Display for VulkanError {
             Self::Load(error) => write!(f, "Vulkan loader not found: {error}"),
             Self::Call(call, result) => write!(f, "{call} failed: {result}"),
             Self::NoDevice => write!(f, "no Vulkan physical device"),
+            Self::Feedback(error) => write!(f, "dmabuf feedback table failed: {error}"),
             Self::NoRenderDevice => write!(f, "VK_EXT_physical_device_drm reports no render device"),
             Self::MissingExtension(name) => write!(f, "device lacks {name}"),
         }

@@ -99,6 +99,8 @@ pub struct AppState {
     pub compositor_state: CompositorState,
     pub xdg_shell_state: XdgShellState,
     pub shm_state: ShmState,
+    pub dmabuf_state: smithay::wayland::dmabuf::DmabufState,
+    pub dmabuf: Option<crate::dmabuf::DmabufHost>,
     pub seat_state: SeatState<AppState>,
     pub seat: Seat<Self>,
     pub data_device_state: smithay::wayland::selection::data_device::DataDeviceState,
@@ -314,6 +316,14 @@ impl AppState {
                 smithay::reexports::wayland_server::protocol::wl_shm::Format::Bgrx8888,
             ],
         );
+        let mut dmabuf_state = smithay::wayland::dmabuf::DmabufState::new();
+        let dmabuf = match crate::dmabuf::DmabufHost::new::<Self>(&mut dmabuf_state, display_handle) {
+            Ok(host) => Some(host),
+            Err(error) => {
+                log::warn!("DMABUF: zwp_linux_dmabuf_v1 not advertised: {error}");
+                None
+            }
+        };
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(display_handle, "winit-seat");
         let xkb_config = smithay::input::keyboard::XkbConfig {
@@ -360,6 +370,8 @@ impl AppState {
             compositor_state,
             xdg_shell_state,
             shm_state,
+            dmabuf_state,
+            dmabuf,
             seat_state,
             seat,
             data_device_state: smithay::wayland::selection::data_device::DataDeviceState::new::<Self>(
@@ -1860,8 +1872,30 @@ impl ShmHandler for AppState {
     }
 }
 impl BufferHandler for AppState {
-    fn buffer_destroyed(&mut self, _buffer: &WlBuffer) {}
+    fn buffer_destroyed(&mut self, buffer: &WlBuffer) {
+        if let Some(dmabuf) = self.dmabuf.as_mut() {
+            dmabuf.release(buffer);
+        }
+    }
 }
+impl smithay::wayland::dmabuf::DmabufHandler for AppState {
+    fn dmabuf_state(&mut self) -> &mut smithay::wayland::dmabuf::DmabufState {
+        &mut self.dmabuf_state
+    }
+
+    fn dmabuf_imported(
+        &mut self,
+        _global: &smithay::wayland::dmabuf::DmabufGlobal,
+        dmabuf: smithay::backend::allocator::dmabuf::Dmabuf,
+        notifier: smithay::wayland::dmabuf::ImportNotifier,
+    ) {
+        match self.dmabuf.as_mut() {
+            Some(host) => host.import::<Self>(dmabuf, notifier),
+            None => notifier.failed(),
+        }
+    }
+}
+smithay::delegate_dmabuf!(AppState);
 impl SeatHandler for AppState {
     type KeyboardFocus = WlSurface;
     type PointerFocus = WlSurface;
