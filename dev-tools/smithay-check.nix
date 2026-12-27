@@ -24,7 +24,7 @@ pkgs.rustPlatform.buildRustPackage {
     wayland
     libinput
     dbus
-    libseat
+    seatd
     libdisplay-info
   ];
   doCheck = true;
