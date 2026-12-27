@@ -1,3 +1,174 @@
+use std::{
+    fmt,
+    os::fd::{AsFd, AsRawFd, IntoRawFd},
+    sync::Arc,
+};
+
+use ash::vk;
+use objc2::{rc::Retained, runtime::ProtocolObject};
+use objc2_metal::MTLTexture;
+use smithay::backend::allocator::{Buffer, Fourcc, dmabuf::Dmabuf};
+
+use super::{
+    format::vulkan_format,
+    vk::VulkanHost,
+};
+
+const SINGLE_PLANE: usize = 1;
+
+#[derive(Debug)]
+pub(crate) enum ImportError {
+    UnsupportedFormat(Fourcc),
+    PlaneCount(usize),
+    Vulkan(&'static str, vk::Result),
+    NoMemoryType,
+    NoMetalTexture,
+}
+
+impl fmt::Display for ImportError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnsupportedFormat(fourcc) => write!(f, "dma-buf format {fourcc:?} is not importable"),
+            Self::PlaneCount(count) => write!(f, "dma-buf has {count} planes, expected one"),
+            Self::Vulkan(call, result) => write!(f, "{call} failed: {result}"),
+            Self::NoMemoryType => write!(f, "no memory type fits both the image and the dma-buf"),
+            Self::NoMetalTexture => write!(f, "vkExportMetalObjectsEXT returned no MTLTexture"),
+        }
+    }
+}
+
+pub(crate) struct ImportedImage {
+    host: Arc<VulkanHost>,
+    image: vk::Image,
+    memory: vk::DeviceMemory,
+    texture: Retained<ProtocolObject<dyn MTLTexture>>,
+}
+
+impl ImportedImage {
+    pub(crate) fn texture(&self) -> &ProtocolObject<dyn MTLTexture> {
+        &self.texture
+    }
+}
+
+impl Drop for ImportedImage {
+    fn drop(&mut self) {
+        unsafe {
+            self.host.device().destroy_image(self.image, None);
+            self.host.device().free_memory(self.memory, None);
+        }
+    }
+}
+
+impl VulkanHost {
+    pub(crate) fn import(self: &Arc<Self>, dmabuf: &Dmabuf) -> Result<ImportedImage, ImportError> {
+        let fourcc = dmabuf.format().code;
+        let format = vulkan_format(fourcc).ok_or(ImportError::UnsupportedFormat(fourcc))?;
+        if dmabuf.num_planes() != SINGLE_PLANE {
+            return Err(ImportError::PlaneCount(dmabuf.num_planes()));
+        }
+        let size = dmabuf.size();
+        let layouts = [vk::SubresourceLayout::default()
+            .offset(u64::from(dmabuf.offsets().next().unwrap_or_default()))
+            .row_pitch(u64::from(dmabuf.strides().next().unwrap_or_default()))];
+        let mut modifier = vk::ImageDrmFormatModifierExplicitCreateInfoEXT::default()
+            .drm_format_modifier(dmabuf.format().modifier.into())
+            .plane_layouts(&layouts);
+        let mut external = vk::ExternalMemoryImageCreateInfo::default()
+            .handle_types(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT);
+        let info = vk::ImageCreateInfo::default()
+            .image_type(vk::ImageType::TYPE_2D)
+            .format(format)
+            .extent(vk::Extent3D {
+                width: size.w as u32,
+                height: size.h as u32,
+                depth: 1,
+            })
+            .mip_levels(1)
+            .array_layers(1)
+            .samples(vk::SampleCountFlags::TYPE_1)
+            .tiling(vk::ImageTiling::DRM_FORMAT_MODIFIER_EXT)
+            .usage(vk::ImageUsageFlags::SAMPLED)
+            .push_next(&mut modifier)
+            .push_next(&mut external);
+        let device = self.device();
+        let image = unsafe { device.create_image(&info, None) }
+            .map_err(|result| ImportError::Vulkan("vkCreateImage", result))?;
+        match self.bind_dmabuf_memory(image, dmabuf).and_then(|memory| {
+            self.export_texture(image)
+                .map(|texture| (memory, texture))
+                .inspect_err(|_| unsafe { device.free_memory(memory, None) })
+        }) {
+            Ok((memory, texture)) => Ok(ImportedImage {
+                host: Arc::clone(self),
+                image,
+                memory,
+                texture,
+            }),
+            Err(error) => {
+                unsafe { device.destroy_image(image, None) };
+                Err(error)
+            }
+        }
+    }
+
+    fn bind_dmabuf_memory(
+        &self,
+        image: vk::Image,
+        dmabuf: &Dmabuf,
+    ) -> Result<vk::DeviceMemory, ImportError> {
+        let device = self.device();
+        let fd = dmabuf
+            .handles()
+            .next()
+            .and_then(|handle| handle.as_fd().try_clone_to_owned().ok())
+            .ok_or(ImportError::PlaneCount(0))?;
+        let requirements = unsafe { device.get_image_memory_requirements(image) };
+        let mut fd_properties = vk::MemoryFdPropertiesKHR::default();
+        unsafe {
+            self.external_memory_fd().get_memory_fd_properties(
+                vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT,
+                fd.as_raw_fd(),
+                &mut fd_properties,
+            )
+        }
+        .map_err(|result| ImportError::Vulkan("vkGetMemoryFdPropertiesKHR", result))?;
+        let compatible = requirements.memory_type_bits & fd_properties.memory_type_bits;
+        if compatible == 0 {
+            return Err(ImportError::NoMemoryType);
+        }
+        let mut import = vk::ImportMemoryFdInfoKHR::default()
+            .handle_type(vk::ExternalMemoryHandleTypeFlags::DMA_BUF_EXT)
+            .fd(fd.as_raw_fd());
+        let mut dedicated = vk::MemoryDedicatedAllocateInfo::default().image(image);
+        let allocate = vk::MemoryAllocateInfo::default()
+            .allocation_size(requirements.size)
+            .memory_type_index(compatible.trailing_zeros())
+            .push_next(&mut import)
+            .push_next(&mut dedicated);
+        let memory = unsafe { device.allocate_memory(&allocate, None) }
+            .map_err(|result| ImportError::Vulkan("vkAllocateMemory", result))?;
+        let _ = fd.into_raw_fd();
+        unsafe { device.bind_image_memory(image, memory, 0) }.map_err(|result| {
+            unsafe { device.free_memory(memory, None) };
+            ImportError::Vulkan("vkBindImageMemory", result)
+        })?;
+        Ok(memory)
+    }
+
+    fn export_texture(
+        &self,
+        image: vk::Image,
+    ) -> Result<Retained<ProtocolObject<dyn MTLTexture>>, ImportError> {
+        let mut texture = vk::ExportMetalTextureInfoEXT::default()
+            .image(image)
+            .plane(vk::ImageAspectFlags::PLANE_0);
+        let mut info = vk::ExportMetalObjectsInfoEXT::default().push_next(&mut texture);
+        unsafe { self.metal_objects().export_metal_objects(&mut info) };
+        let raw = texture.mtl_texture.cast::<ProtocolObject<dyn MTLTexture>>();
+        unsafe { Retained::retain(raw) }.ok_or(ImportError::NoMetalTexture)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::fd::{FromRawFd, OwnedFd};

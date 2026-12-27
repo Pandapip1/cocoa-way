@@ -43,6 +43,8 @@ pub(crate) struct VulkanHost {
     instance: ash::Instance,
     physical: vk::PhysicalDevice,
     device: ash::Device,
+    external_memory_fd: khr::external_memory_fd::Device,
+    metal_objects: ext::metal_objects::Device,
 }
 
 impl VulkanHost {
@@ -58,6 +60,8 @@ impl VulkanHost {
         .map_err(|result| VulkanError::Call("vkCreateInstance", result))?;
         match Self::open_device(&instance) {
             Ok((physical, device)) => Ok(Self {
+                external_memory_fd: khr::external_memory_fd::Device::new(&instance, &device),
+                metal_objects: ext::metal_objects::Device::new(&instance, &device),
                 _entry: entry,
                 instance,
                 physical,
@@ -108,6 +112,26 @@ impl VulkanHost {
         }
         .map_err(|result| VulkanError::Call("vkCreateDevice", result))?;
         Ok((physical, device))
+    }
+
+    pub(crate) fn device(&self) -> &ash::Device {
+        &self.device
+    }
+
+    pub(crate) fn external_memory_fd(&self) -> &khr::external_memory_fd::Device {
+        &self.external_memory_fd
+    }
+
+    pub(crate) fn metal_objects(&self) -> &ext::metal_objects::Device {
+        &self.metal_objects
+    }
+
+    pub(crate) fn instance(&self) -> &ash::Instance {
+        &self.instance
+    }
+
+    pub(crate) fn physical(&self) -> vk::PhysicalDevice {
+        self.physical
     }
 
     pub(crate) fn device_name(&self) -> String {
