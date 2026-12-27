@@ -5,17 +5,7 @@
 let
   pkgs = import (builtins.fetchTarball (builtins.replaceStrings [ "\n" ] [ "" ] (builtins.readFile ./nixpkgs.pin))) { system = "x86_64-linux"; };
   features = [ "test_all_features" ];
-in
-pkgs.rustPlatform.buildRustPackage {
-  pname = "smithay-check";
-  version = "0";
-  inherit src;
-  cargoLock.lockFile = lock;
-  postPatch = "cp ${lock} Cargo.lock";
-  buildFeatures = features;
-  checkFeatures = features;
-  nativeBuildInputs = [ pkgs.pkg-config ];
-  buildInputs = with pkgs; [
+  libraries = with pkgs; [
     libdrm
     systemd
     libgbm
@@ -28,5 +18,18 @@ pkgs.rustPlatform.buildRustPackage {
     seatd
     libdisplay-info
   ];
+in
+pkgs.rustPlatform.buildRustPackage {
+  pname = "smithay-check";
+  version = "0";
+  inherit src;
+  cargoLock.lockFile = lock;
+  postPatch = "cp ${lock} Cargo.lock";
+  buildFeatures = features;
+  checkFeatures = features;
+  nativeBuildInputs = [ pkgs.pkg-config ];
+  buildInputs = libraries;
+  # use_system_lib loads libwayland-server at run time, and other libraries are dlopened, as on CI's distribution.
+  preCheck = "export LD_LIBRARY_PATH=${pkgs.lib.makeLibraryPath libraries}";
   doCheck = true;
 }
