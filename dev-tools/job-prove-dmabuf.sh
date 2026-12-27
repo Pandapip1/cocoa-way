@@ -16,4 +16,4 @@ export PKG_CONFIG_PATH="$QD_GCROOTS/xkbcommon-dev/lib/pkgconfig"
 export DYLD_FALLBACK_LIBRARY_PATH="$QD_GCROOTS/vulkan-loader/lib"
 VK_DRIVER_FILES=$(dev-tools/kk-icd.sh) || exit 2
 export VK_DRIVER_FILES
-dev-tools/prove-dmabuf.sh 90aec258 a2e0bb21e7561e07da0b4c78119e9a006e81b8d9 871fdb86eabfe0f756d6d7f073eebe15780a40a8 5ade3b9e8856091ec0da337fc7de87e7610de0f0 5b694edc04733be365386e53a98c74854b7eee14
+dev-tools/prove-dmabuf.sh ecf0a10cdb965f8ce9a65892bf42ed0559598592 a2e0bb21e7561e07da0b4c78119e9a006e81b8d9 871fdb86eabfe0f756d6d7f073eebe15780a40a8 5ade3b9e8856091ec0da337fc7de87e7610de0f0 5b694edc04733be365386e53a98c74854b7eee14 0555c2a90f23621d01eaf6bc44502dc79172001b
