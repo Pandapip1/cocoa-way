@@ -1,9 +1,10 @@
-# Runs Smithay's tests for the backend_drm + wayland_frontend feature set on the system of the builder.
+# Runs Smithay's tests the way its CI does (.github/workflows/ci.yml, job "test": cargo test --features "test_all_features",
+# default features on) on the system of the builder, with the libraries that job installs.
 # Usage: nix build --impure --expr 'import ./dev-tools/smithay-check.nix { src = ...; lock = ...; }'
 { src, lock }:
 let
   pkgs = import (builtins.fetchTarball (builtins.replaceStrings [ "\n" ] [ "" ] (builtins.readFile ./nixpkgs.pin))) { system = "x86_64-linux"; };
-  features = [ "backend_drm" "wayland_frontend" "renderer_test" ];
+  features = [ "test_all_features" ];
 in
 pkgs.rustPlatform.buildRustPackage {
   pname = "smithay-check";
@@ -11,11 +12,20 @@ pkgs.rustPlatform.buildRustPackage {
   inherit src;
   cargoLock.lockFile = lock;
   postPatch = "cp ${lock} Cargo.lock";
-  buildNoDefaultFeatures = true;
   buildFeatures = features;
-  checkNoDefaultFeatures = true;
   checkFeatures = features;
   nativeBuildInputs = [ pkgs.pkg-config ];
-  buildInputs = [ pkgs.libdrm pkgs.libxkbcommon ];
+  buildInputs = with pkgs; [
+    libdrm
+    systemd
+    libgbm
+    libxkbcommon
+    libGL
+    wayland
+    libinput
+    dbus
+    libseat
+    libdisplay-info
+  ];
   doCheck = true;
 }
