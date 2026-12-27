@@ -101,6 +101,7 @@ pub struct AppState {
     pub shm_state: ShmState,
     pub dmabuf_state: smithay::wayland::dmabuf::DmabufState,
     pub dmabuf: Option<crate::dmabuf::DmabufHost>,
+    unsynchronised_warned: std::collections::HashSet<smithay::reexports::wayland_server::backend::ObjectId>,
     pub implicit_sync: Option<Box<dyn crate::dmabuf::ImplicitSync>>,
     pub syncobj_state: Option<smithay::wayland::drm_syncobj::DrmSyncobjState<crate::dmabuf::VulkanBackend>>,
     pub seat_state: SeatState<AppState>,
@@ -329,9 +330,9 @@ impl AppState {
                 .zip(dmabuf)
                 .map(|(implicit, dmabuf)| implicit.wait_fd(&dmabuf)),
             crate::dmabuf::Synchronisation::Unsynchronised => {
-                if dmabuf.is_some() {
+                if dmabuf.is_some() && self.unsynchronised_warned.insert(surface.id()) {
                     log::warn!(
-                        "DMABUF: commit on {:?} has no acquire point and implicit sync needs VK_EXT_external_memory_dma_buf_sync; it is not synchronised",
+                        "DMABUF: commit on {:?} has no acquire point and implicit sync needs VK_EXT_external_memory_dma_buf_sync; further commits on it stay unsynchronised",
                         surface.id()
                     );
                 }
@@ -455,6 +456,7 @@ impl AppState {
             shm_state,
             dmabuf_state,
             dmabuf,
+            unsynchronised_warned: std::collections::HashSet::new(),
             implicit_sync: None,
             syncobj_state,
             seat_state,
