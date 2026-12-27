@@ -24,6 +24,7 @@ pkgs.rustPlatform.buildRustPackage {
     wayland
     libinput
     dbus
+    pixman
     seatd
     libdisplay-info
   ];

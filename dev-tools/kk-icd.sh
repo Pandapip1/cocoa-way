@@ -18,7 +18,14 @@ pin_hash=$(shasum -a 256 "$here/kk-pin" | cut -d' ' -f1)
 if [ "$(cat "$state_file" 2>/dev/null)" != "$pin_hash $(git -C "$wt" rev-parse HEAD)" ]; then
   git -C "$wt" checkout --detach "$pin" >&2
   for commit in "${pins[@]:1}"; do
-    git -C "$wt" cherry-pick "$commit" >&2 || { git -C "$wt" status --short >&2; git -C "$wt" cherry-pick --abort; echo "cherry-pick of $commit conflicts" >&2; exit 2; }
+    # The pinned worktree's commits are scratch: unsigned, so no signing agent is needed in a job.
+    git -C "$wt" -c commit.gpgsign=false cherry-pick "$commit" >&2 || {
+      if git -C "$wt" status --porcelain | grep -Eq '^(UU|AA|DU|UD|AU|UA) '; then reason=conflicts; else reason=failed; fi
+      git -C "$wt" status --short >&2
+      git -C "$wt" cherry-pick --abort
+      echo "cherry-pick of $commit $reason" >&2
+      exit 2
+    }
   done
   echo "$pin_hash $(git -C "$wt" rev-parse HEAD)" > "$state_file"
 fi
