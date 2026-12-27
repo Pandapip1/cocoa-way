@@ -186,6 +186,7 @@ mod tests {
     const WIDTH: u32 = 64;
     const HEIGHT: u32 = 32;
     const MEMORY_PLANE: u32 = 0;
+    const BYTES_PER_PIXEL: u32 = 4;
 
     struct Exported {
         dmabuf: Dmabuf,
@@ -273,6 +274,14 @@ mod tests {
             host.device().destroy_image(exported.image, None);
             host.device().free_memory(exported.memory, None);
         }
+    }
+
+    #[test]
+    fn the_imported_allocation_covers_every_pixel() {
+        let host = std::sync::Arc::new(VulkanHost::open().expect("KosmicKrisp device"));
+        let exported = export_linear_image(&host);
+        let imported = host.import(&exported.dmabuf).expect("import of the exporter's dma-buf");
+        assert!(imported.allocated_bytes() >= (WIDTH * HEIGHT * BYTES_PER_PIXEL) as usize);
     }
 
     #[test]

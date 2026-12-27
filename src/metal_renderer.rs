@@ -1701,6 +1701,18 @@ mod tests {
     }
 
     #[test]
+    fn a_frames_releases_reach_the_main_thread_only_after_the_frame_completes() {
+        use super::CompletedReleases;
+        let completed = CompletedReleases::default();
+        let mut pending = vec![1u32, 2];
+        assert!(completed.take().is_empty());
+        completed.publish(std::mem::take(&mut pending));
+        completed.publish(vec![3]);
+        assert_eq!(completed.take(), [1, 2, 3]);
+        assert!(completed.take().is_empty());
+    }
+
+    #[test]
     fn texture_budget_includes_standalone_page_padding_and_checks_overflow() {
         use super::{MTLSizeAndAlign, texture_reservation_bytes};
         assert_eq!(

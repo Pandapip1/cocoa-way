@@ -60,6 +60,14 @@ mod tests {
     }
 
     #[test]
+    fn only_the_fourcc_without_an_alpha_channel_is_opaque() {
+        use crate::metal_renderer::TextureAlpha;
+        assert_eq!(texture_alpha(Fourcc::Xrgb8888), TextureAlpha::Opaque);
+        assert_eq!(texture_alpha(Fourcc::Argb8888), TextureAlpha::Premultiplied);
+        assert_eq!(texture_alpha(Fourcc::Abgr8888), TextureAlpha::Premultiplied);
+    }
+
+    #[test]
     fn fourccs_outside_the_advertised_set_have_no_vulkan_format() {
         assert_eq!(vulkan_format(Fourcc::Nv12), None);
     }
