@@ -7,7 +7,8 @@ set -uo pipefail
 : "${QD_GCROOTS:?run inside a queue job}"
 here=$(cd "$(dirname "$0")" && pwd)
 repo="$HOME/Projects/forks/smithay"
-lock="$QD_GCROOTS/Cargo.lock"
+# Generated outside the queue, where crates.io resolves: jobs have no DNS.
+lock="$here/smithay.Cargo.lock"
 
 check() { # commit -> rc, log in $QD_GCROOTS/log
   local commit=$1 wt="$repo/.worktrees/prove-$1"
@@ -18,12 +19,6 @@ check() { # commit -> rc, log in $QD_GCROOTS/log
   git -C "$repo" worktree remove --force "$wt"
   return $rc
 }
-
-lockwt="$repo/.worktrees/prove-lock"
-git -C "$repo" worktree add --detach "$lockwt" "${3:-$2}" >/dev/null || exit 2
-cargo generate-lockfile --manifest-path "$lockwt/Cargo.toml" >&2 || exit 2
-cp "$lockwt/Cargo.lock" "$lock"
-git -C "$repo" worktree remove --force "$lockwt"
 
 check "$1" || { tail -40 "$QD_GCROOTS/log"; echo "FAIL: base $1 does not pass"; exit 1; }
 echo "ok: base $1 passes"
