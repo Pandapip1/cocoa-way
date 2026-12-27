@@ -3,7 +3,7 @@
 { src, lock }:
 let
   pkgs = import (builtins.fetchTarball (builtins.replaceStrings [ "\n" ] [ "" ] (builtins.readFile ./nixpkgs.pin))) { system = "x86_64-linux"; };
-  features = [ "backend_drm" "wayland_frontend" ];
+  features = [ "backend_drm" "wayland_frontend" "renderer_test" ];
 in
 pkgs.rustPlatform.buildRustPackage {
   pname = "smithay-check";
