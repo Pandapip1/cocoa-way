@@ -4,13 +4,17 @@
 # The build tree lives in the pinned Mesa worktree (one owner, incremental); no other agent's build is used.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-pin=$(cat "$here/kk-pin")
+{ read -r pin; read -r merged; } < "$here/kk-pin"
 mesa="$HOME/Projects/forks/mesa"
 wt="$mesa/.worktrees/kk-pinned"
 tools="$mesa/.worktrees/dev-tools/kk-dev-tools"
 : "${QD_GCROOTS:?run inside a queue job}"
+# kk-pin line 1: kk-dmabuf commit; line 2: kk-physical-device-drm commit, merged locally (never pushed).
 [ -d "$wt" ] || git -C "$mesa" worktree add --detach "$wt" "$pin" >&2
-[ "$(git -C "$wt" rev-parse HEAD)" = "$pin" ] || git -C "$wt" checkout --detach "$pin" >&2
+if ! git -C "$wt" merge-base --is-ancestor "$pin" HEAD || ! git -C "$wt" merge-base --is-ancestor "$merged" HEAD; then
+  git -C "$wt" checkout --detach "$pin" >&2
+  git -C "$wt" merge --no-edit --no-ff "$merged" >&2
+fi
 [ -f "$wt/build/build.ninja" ] || "$tools/setup.sh" "$wt" >&2
 "$tools/env.sh" meson compile -C "$wt/build" -j "${QD_NCPU:?}" vulkan_kosmickrisp kosmickrisp_mesa_devenv_icd >&2
 out="$QD_GCROOTS/kk"

@@ -7,7 +7,8 @@ use super::format::{ModifierProps, advertised_formats, vulkan_format};
 
 const ADVERTISED_FOURCCS: [Fourcc; 3] = [Fourcc::Argb8888, Fourcc::Xrgb8888, Fourcc::Abgr8888];
 
-const REQUIRED_DEVICE_EXTENSIONS: [&CStr; 6] = [
+const REQUIRED_DEVICE_EXTENSIONS: [&CStr; 7] = [
+    ext::physical_device_drm::NAME,
     ext::image_drm_format_modifier::NAME,
     ext::external_memory_dma_buf::NAME,
     khr::external_memory_fd::NAME,
@@ -24,6 +25,7 @@ pub(crate) enum VulkanError {
     Load(ash::LoadingError),
     Call(&'static str, vk::Result),
     NoDevice,
+    NoRenderDevice,
     MissingExtension(String),
 }
 
@@ -33,6 +35,7 @@ impl fmt::Display for VulkanError {
             Self::Load(error) => write!(f, "Vulkan loader not found: {error}"),
             Self::Call(call, result) => write!(f, "{call} failed: {result}"),
             Self::NoDevice => write!(f, "no Vulkan physical device"),
+            Self::NoRenderDevice => write!(f, "VK_EXT_physical_device_drm reports no render device"),
             Self::MissingExtension(name) => write!(f, "device lacks {name}"),
         }
     }
@@ -132,6 +135,19 @@ impl VulkanHost {
 
     pub(crate) fn physical(&self) -> vk::PhysicalDevice {
         self.physical
+    }
+
+    pub(crate) fn main_device(&self) -> Result<libc::dev_t, VulkanError> {
+        let mut drm = vk::PhysicalDeviceDrmPropertiesEXT::default();
+        let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut drm);
+        unsafe {
+            self.instance
+                .get_physical_device_properties2(self.physical, &mut properties)
+        };
+        if drm.has_render == vk::FALSE {
+            return Err(VulkanError::NoRenderDevice);
+        }
+        Ok(libc::makedev(drm.render_major as _, drm.render_minor as _))
     }
 
     pub(crate) fn device_name(&self) -> String {

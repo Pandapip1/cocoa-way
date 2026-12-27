@@ -11,7 +11,7 @@ for commit in "$@"; do
   (cd "$wt" && cargo test dmabuf::) >"$wt.log" 2>&1
   parent_rc=$?
   git worktree remove --force "$wt"
-  tail -15 "$wt.log"
+  grep -A8 '^error' "$wt.log" | head -60
   compile_error=0
   grep -q '^error\[E' "$wt.log" && compile_error=1
   rm -f "$wt.log"
