@@ -202,6 +202,13 @@ mod tests {
     }
 
     #[test]
+    fn kosmickrisp_reports_a_render_device_for_the_feedback() {
+        let host = VulkanHost::open().expect("a Vulkan device with the dma-buf extensions");
+        let device = host.main_device().expect("VK_EXT_physical_device_drm render device");
+        assert_ne!(device, 0);
+    }
+
+    #[test]
     fn kosmickrisp_advertises_linear_for_every_fourcc() {
         let host = VulkanHost::open().expect("a Vulkan device with the dma-buf extensions");
         let formats = host.formats();
