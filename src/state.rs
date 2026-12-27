@@ -101,6 +101,7 @@ pub struct AppState {
     pub shm_state: ShmState,
     pub dmabuf_state: smithay::wayland::dmabuf::DmabufState,
     pub dmabuf: Option<crate::dmabuf::DmabufHost>,
+    pub implicit_sync: Option<Box<dyn crate::dmabuf::ImplicitSync>>,
     pub syncobj_state: Option<smithay::wayland::drm_syncobj::DrmSyncobjState<crate::dmabuf::VulkanBackend>>,
     pub seat_state: SeatState<AppState>,
     pub seat: Seat<Self>,
@@ -294,33 +295,66 @@ impl PointerAxisTracker {
 }
 
 impl AppState {
-    /// Hold the commit until the client's acquire point has signalled.
+    /// Hold the commit until the fence that guards its dma-buf has signalled.
     fn block_on_acquire_point(&mut self, surface: &WlSurface) {
-        let acquire_point = smithay::wayland::compositor::with_states(surface, |states| {
-            states
+        let (acquire_point, dmabuf) = smithay::wayland::compositor::with_states(surface, |states| {
+            let acquire_point = states
                 .cached_state
                 .get::<smithay::wayland::drm_syncobj::DrmSyncobjCachedState<crate::dmabuf::VulkanTimeline>>()
                 .pending()
                 .acquire_point
-                .clone()
+                .clone();
+            let dmabuf = states
+                .cached_state
+                .get::<smithay::wayland::compositor::SurfaceAttributes>()
+                .pending()
+                .buffer
+                .as_ref()
+                .and_then(|assignment| match assignment {
+                    smithay::wayland::compositor::BufferAssignment::NewBuffer(buffer) => {
+                        smithay::wayland::dmabuf::get_dmabuf(buffer).ok().cloned()
+                    }
+                    _ => None,
+                });
+            (acquire_point, dmabuf)
         });
-        let (Some(acquire_point), Some(client)) = (acquire_point, surface.client()) else {
+        let Some(client) = surface.client() else {
             return;
         };
-        match acquire_point.eventfd() {
-            Ok(fd) => {
+        let fence = match crate::dmabuf::synchronisation(acquire_point.is_some(), self.implicit_sync.is_some()) {
+            crate::dmabuf::Synchronisation::Explicit => acquire_point.map(|point| point.eventfd()),
+            crate::dmabuf::Synchronisation::Implicit => self
+                .implicit_sync
+                .as_ref()
+                .zip(dmabuf)
+                .map(|(implicit, dmabuf)| implicit.wait_fd(&dmabuf)),
+            crate::dmabuf::Synchronisation::Unsynchronised => {
+                if dmabuf.is_some() {
+                    log::warn!(
+                        "DMABUF: commit on {:?} has no acquire point and implicit sync needs VK_EXT_external_memory_dma_buf_sync; it is not synchronised",
+                        surface.id()
+                    );
+                }
+                None
+            }
+        };
+        match fence {
+            Some(Ok(fd)) => {
                 let loop_signal = self.loop_signal.clone();
                 crate::dmabuf::watch(fd.clone(), move || {
                     if loop_signal
                         .send(crate::messages::CompositorMessage::AcquireSignalled(client))
                         .is_err()
                     {
-                        log::warn!("DMABUF: compositor loop closed before an acquire point signalled");
+                        log::warn!("DMABUF: compositor loop closed before a fence signalled");
                     }
                 });
                 smithay::wayland::compositor::add_blocker(surface, crate::dmabuf::AcquireBlocker::new(fd));
             }
-            Err(error) => log::warn!("DMABUF: acquire point wait fd failed for {:?}: {error}", surface.id()),
+            Some(Err(error)) => {
+                log::warn!("DMABUF: fence wait fd failed for {:?}: {error}", surface.id())
+            }
+            None => {}
         }
     }
 
@@ -421,6 +455,7 @@ impl AppState {
             shm_state,
             dmabuf_state,
             dmabuf,
+            implicit_sync: None,
             syncobj_state,
             seat_state,
             seat,

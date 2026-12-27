@@ -26,6 +26,7 @@ use smithay::{
 };
 
 pub(crate) use acquire::{AcquireBlocker, watch};
+pub(crate) use implicit::{ImplicitSync, Synchronisation, synchronisation};
 pub(crate) use format::texture_alpha;
 pub(crate) use import::ImportedImage;
 pub(crate) use syncobj::{VulkanBackend, VulkanTimeline};
