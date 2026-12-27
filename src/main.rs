@@ -24,6 +24,7 @@ mod control_api;
 mod control_protocol;
 mod desktop_background;
 mod diagnostics;
+mod dmabuf;
 mod display_link;
 mod event_loop_signal;
 mod event_turn;

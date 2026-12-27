@@ -1,0 +1,58 @@
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ash::vk;
+    use smithay::backend::allocator::{Fourcc, Modifier};
+
+    const LINEAR_MODIFIER: u64 = 0;
+    const OTHER_MODIFIER: u64 = 0x0c80_0000_0000_0001;
+    const SINGLE_PLANE: u32 = 1;
+    const TWO_PLANES: u32 = 2;
+
+    fn props(modifier: u64, plane_count: u32, features: vk::FormatFeatureFlags) -> ModifierProps {
+        ModifierProps {
+            modifier,
+            plane_count,
+            features,
+        }
+    }
+
+    #[test]
+    fn little_endian_fourccs_map_to_the_vulkan_format_with_the_same_byte_order() {
+        assert_eq!(vulkan_format(Fourcc::Argb8888), Some(vk::Format::B8G8R8A8_UNORM));
+        assert_eq!(vulkan_format(Fourcc::Xrgb8888), Some(vk::Format::B8G8R8A8_UNORM));
+        assert_eq!(vulkan_format(Fourcc::Abgr8888), Some(vk::Format::R8G8B8A8_UNORM));
+    }
+
+    #[test]
+    fn fourccs_outside_the_advertised_set_have_no_vulkan_format() {
+        assert_eq!(vulkan_format(Fourcc::Nv12), None);
+    }
+
+    #[test]
+    fn only_single_plane_sampleable_modifiers_are_advertised() {
+        let sampled = vk::FormatFeatureFlags::SAMPLED_IMAGE;
+        let table = advertised_formats(&[(
+            Fourcc::Argb8888,
+            vec![
+                props(LINEAR_MODIFIER, SINGLE_PLANE, sampled),
+                props(OTHER_MODIFIER, TWO_PLANES, sampled),
+                props(OTHER_MODIFIER + 1, SINGLE_PLANE, vk::FormatFeatureFlags::empty()),
+            ],
+        )]);
+        assert_eq!(table.len(), 1);
+        assert_eq!(table[0].code, Fourcc::Argb8888);
+        assert_eq!(table[0].modifier, Modifier::Linear);
+    }
+
+    #[test]
+    fn every_fourcc_keeps_its_own_modifiers() {
+        let sampled = vk::FormatFeatureFlags::SAMPLED_IMAGE;
+        let table = advertised_formats(&[
+            (Fourcc::Argb8888, vec![props(OTHER_MODIFIER, SINGLE_PLANE, sampled)]),
+            (Fourcc::Abgr8888, vec![props(OTHER_MODIFIER, SINGLE_PLANE, sampled)]),
+        ]);
+        assert_eq!(table.len(), 2);
+        assert_ne!(table[0].code, table[1].code);
+    }
+}
