@@ -8,6 +8,8 @@ set -uo pipefail
 cd "$HOME"/Projects/forks/cocoa-way
 pin=$(cat dev-tools/nixpkgs.pin)
 nix build --out-link "$QD_GCROOTS/python" "$pin#python3" || exit 2
+# The helper script is imported once for tree_hash; keep bytecode out of the repo.
+export PYTHONDONTWRITEBYTECODE=1
 py="$QD_GCROOTS/python/bin/python3"
 "$py" -I scripts/vendor-smithay.py --source "$HOME"/Projects/forks/smithay --write || exit 1
 hash=$("$py" -I -c 'import importlib.util as u, pathlib; s=u.spec_from_file_location("v","scripts/vendor-smithay.py"); m=u.module_from_spec(s); s.loader.exec_module(m); print(m.tree_hash(pathlib.Path("vendor/smithay")))') || exit 1
