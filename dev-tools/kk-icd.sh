@@ -4,16 +4,19 @@
 # The build tree lives in the pinned Mesa worktree (one owner, incremental); no other agent's build is used.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-{ read -r pin; read -r merged; } < "$here/kk-pin"
+mapfile -t pins < "$here/kk-pin"
+pin=${pins[0]}
 mesa="$HOME/Projects/forks/mesa"
 wt="$mesa/.worktrees/kk-pinned"
 tools="$mesa/.worktrees/dev-tools/kk-dev-tools"
 : "${QD_GCROOTS:?run inside a queue job}"
-# kk-pin line 1: kk-dmabuf commit; line 2: kk-physical-device-drm commit, merged locally (never pushed).
+# kk-pin line 1: the kk-dmabuf commit; the other lines are kk-physical-device-drm commits cherry-picked on top, in order, never pushed.
 [ -d "$wt" ] || git -C "$mesa" worktree add --detach "$wt" "$pin" >&2
-if ! git -C "$wt" merge-base --is-ancestor "$pin" HEAD || ! git -C "$wt" merge-base --is-ancestor "$merged" HEAD; then
+if ! git -C "$wt" merge-base --is-ancestor "$pin" HEAD || [ "$(git -C "$wt" rev-list --count "$pin"..HEAD)" -ne $(( ${#pins[@]} - 1 )) ]; then
   git -C "$wt" checkout --detach "$pin" >&2
-  git -C "$wt" merge --no-edit --no-ff "$merged" >&2
+  for commit in "${pins[@]:1}"; do
+    git -C "$wt" cherry-pick "$commit" >&2 || { git -C "$wt" status --short >&2; git -C "$wt" cherry-pick --abort; echo "cherry-pick of $commit conflicts" >&2; exit 2; }
+  done
 fi
 [ -f "$wt/build/build.ninja" ] || "$tools/setup.sh" "$wt" >&2
 "$tools/env.sh" meson compile -C "$wt/build" -j "${QD_NCPU:?}" vulkan_kosmickrisp kosmickrisp_mesa_devenv_icd >&2
