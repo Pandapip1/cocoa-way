@@ -1,3 +1,38 @@
+use ash::vk;
+use smithay::backend::allocator::{Format, Fourcc, Modifier};
+
+pub(crate) struct ModifierProps {
+    pub modifier: u64,
+    pub plane_count: u32,
+    pub features: vk::FormatFeatureFlags,
+}
+
+pub(crate) fn vulkan_format(fourcc: Fourcc) -> Option<vk::Format> {
+    match fourcc {
+        Fourcc::Argb8888 | Fourcc::Xrgb8888 => Some(vk::Format::B8G8R8A8_UNORM),
+        Fourcc::Abgr8888 => Some(vk::Format::R8G8B8A8_UNORM),
+        _ => None,
+    }
+}
+
+pub(crate) fn advertised_formats(per_fourcc: &[(Fourcc, Vec<ModifierProps>)]) -> Vec<Format> {
+    per_fourcc
+        .iter()
+        .flat_map(|(code, modifiers)| {
+            modifiers
+                .iter()
+                .filter(|props| {
+                    props.plane_count == 1
+                        && props.features.contains(vk::FormatFeatureFlags::SAMPLED_IMAGE)
+                })
+                .map(|props| Format {
+                    code: *code,
+                    modifier: Modifier::from(props.modifier),
+                })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
