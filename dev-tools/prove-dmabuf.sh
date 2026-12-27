@@ -12,8 +12,11 @@ for commit in "$@"; do
   parent_rc=$?
   git worktree remove --force "$wt"
   tail -15 "$wt.log"
+  compile_error=0
+  grep -q '^error\[E' "$wt.log" && compile_error=1
   rm -f "$wt.log"
   if [ "$parent_rc" -eq 0 ]; then echo "FAIL: dmabuf tests pass at $commit"; exit 1; fi
+  if [ "$compile_error" -eq 0 ]; then echo "FAIL: build failed at $commit, but not on a Rust compile error"; exit 1; fi
   echo "ok: dmabuf tests fail at $commit (rc $parent_rc)"
 done
 cargo test dmabuf:: || { echo "FAIL: dmabuf tests fail at HEAD"; exit 1; }

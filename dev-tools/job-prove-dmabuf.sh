@@ -9,6 +9,11 @@ set -uo pipefail
 cd "$HOME"/Projects/forks/cocoa-way
 pin=$(cat "$HOME"/Projects/forks/mesa/.worktrees/dev-tools/kk-dev-tools/nixpkgs.pin)
 nix build --out-link "$QD_GCROOTS/vulkan-loader" "$pin#vulkan-loader" || exit 2
+for out in pkg-config:pkgconf libxkbcommon.dev:xkbcommon-dev libxkbcommon:xkbcommon; do
+  nix build --out-link "$QD_GCROOTS/${out#*:}" "$pin#${out%%:*}" || exit 2
+done
+export PATH="$QD_GCROOTS/pkgconf/bin:$PATH"
+export PKG_CONFIG_PATH="$QD_GCROOTS/xkbcommon-dev/lib/pkgconfig"
 export DYLD_FALLBACK_LIBRARY_PATH="$QD_GCROOTS/vulkan-loader/lib"
 VK_DRIVER_FILES=$(dev-tools/kk-icd.sh) || exit 2
 export VK_DRIVER_FILES
