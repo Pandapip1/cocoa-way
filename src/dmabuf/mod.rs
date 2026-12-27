@@ -25,6 +25,7 @@ use smithay::{
 
 pub(crate) use format::texture_alpha;
 pub(crate) use import::ImportedImage;
+pub(crate) use syncobj::{VulkanBackend, VulkanTimeline};
 use vk::{VulkanError, VulkanHost};
 
 pub(crate) struct DmabufHost {
@@ -74,6 +75,16 @@ impl DmabufHost {
                 log::warn!("DMABUF: import failed: {error}");
                 notifier.failed();
             }
+        }
+    }
+
+    /// The syncobj backend, when the device can hand out pollable wait fds for acquire blockers.
+    pub(crate) fn explicit_sync_backend(&self) -> Result<VulkanBackend, vk::VulkanError> {
+        match self.vulkan.semaphore_wait_fd() {
+            Some(_) => Ok(VulkanBackend::new(self.vulkan.clone())),
+            None => Err(vk::VulkanError::MissingExtension(
+                vk::SEMAPHORE_WAIT_FD_EXTENSION.to_string_lossy().into_owned(),
+            )),
         }
     }
 

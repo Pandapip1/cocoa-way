@@ -101,6 +101,7 @@ pub struct AppState {
     pub shm_state: ShmState,
     pub dmabuf_state: smithay::wayland::dmabuf::DmabufState,
     pub dmabuf: Option<crate::dmabuf::DmabufHost>,
+    pub syncobj_state: Option<smithay::wayland::drm_syncobj::DrmSyncobjState<crate::dmabuf::VulkanBackend>>,
     pub seat_state: SeatState<AppState>,
     pub seat: Seat<Self>,
     pub data_device_state: smithay::wayland::selection::data_device::DataDeviceState,
@@ -324,6 +325,18 @@ impl AppState {
                 None
             }
         };
+        let syncobj_state = dmabuf.as_ref().and_then(|host| {
+            match host.explicit_sync_backend() {
+                Ok(backend) => Some(smithay::wayland::drm_syncobj::DrmSyncobjState::with_backend::<Self>(
+                    display_handle,
+                    backend,
+                )),
+                Err(error) => {
+                    log::warn!("DMABUF: wp_linux_drm_syncobj_v1 not advertised: {error}");
+                    None
+                }
+            }
+        });
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(display_handle, "winit-seat");
         let xkb_config = smithay::input::keyboard::XkbConfig {
@@ -372,6 +385,7 @@ impl AppState {
             shm_state,
             dmabuf_state,
             dmabuf,
+            syncobj_state,
             seat_state,
             seat,
             data_device_state: smithay::wayland::selection::data_device::DataDeviceState::new::<Self>(
@@ -1896,6 +1910,14 @@ impl smithay::wayland::dmabuf::DmabufHandler for AppState {
     }
 }
 smithay::delegate_dmabuf!(AppState);
+impl smithay::wayland::drm_syncobj::DrmSyncobjHandler<crate::dmabuf::VulkanBackend> for AppState {
+    fn drm_syncobj_state(
+        &mut self,
+    ) -> Option<&mut smithay::wayland::drm_syncobj::DrmSyncobjState<crate::dmabuf::VulkanBackend>> {
+        self.syncobj_state.as_mut()
+    }
+}
+smithay::delegate_drm_syncobj!(AppState, crate::dmabuf::VulkanBackend);
 impl SeatHandler for AppState {
     type KeyboardFocus = WlSurface;
     type PointerFocus = WlSurface;

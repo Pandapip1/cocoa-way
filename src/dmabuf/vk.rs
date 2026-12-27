@@ -7,7 +7,8 @@ use super::format::{ModifierProps, advertised_formats, vulkan_format};
 
 const ADVERTISED_FOURCCS: [Fourcc; 3] = [Fourcc::Argb8888, Fourcc::Xrgb8888, Fourcc::Abgr8888];
 
-const REQUIRED_DEVICE_EXTENSIONS: [&CStr; 7] = [
+const REQUIRED_DEVICE_EXTENSIONS: [&CStr; 8] = [
+    khr::timeline_semaphore::NAME,
     ext::physical_device_drm::NAME,
     ext::image_drm_format_modifier::NAME,
     ext::external_memory_dma_buf::NAME,
@@ -16,6 +17,8 @@ const REQUIRED_DEVICE_EXTENSIONS: [&CStr; 7] = [
     ext::metal_objects::NAME,
     khr::image_format_list::NAME,
 ];
+
+pub(crate) const SEMAPHORE_WAIT_FD_EXTENSION: &CStr = c"VK_MESA_semaphore_wait_fd";
 
 const QUEUE_FAMILY: u32 = 0;
 const QUEUE_PRIORITIES: [f32; 1] = [1.0];
@@ -50,6 +53,10 @@ pub(crate) struct VulkanHost {
     device: ash::Device,
     external_memory_fd: khr::external_memory_fd::Device,
     metal_objects: ext::metal_objects::Device,
+    external_semaphore_fd: khr::external_semaphore_fd::Device,
+    timeline_semaphore: khr::timeline_semaphore::Device,
+    semaphore_wait_fd: Option<super::syncobj::SemaphoreWaitFd>,
+    queue: std::sync::Mutex<vk::Queue>,
 }
 
 impl VulkanHost {
@@ -64,8 +71,12 @@ impl VulkanHost {
         }
         .map_err(|result| VulkanError::Call("vkCreateInstance", result))?;
         match Self::open_device(&instance) {
-            Ok((physical, device)) => Ok(Self {
+            Ok((physical, device, wait_fd)) => Ok(Self {
                 external_memory_fd: khr::external_memory_fd::Device::new(&instance, &device),
+                external_semaphore_fd: khr::external_semaphore_fd::Device::new(&instance, &device),
+                timeline_semaphore: khr::timeline_semaphore::Device::new(&instance, &device),
+                semaphore_wait_fd: super::syncobj::SemaphoreWaitFd::load(&instance, &device, wait_fd),
+                queue: std::sync::Mutex::new(unsafe { device.get_device_queue(QUEUE_FAMILY, 0) }),
                 metal_objects: ext::metal_objects::Device::new(&instance, &device),
                 _entry: entry,
                 instance,
@@ -81,7 +92,7 @@ impl VulkanHost {
 
     fn open_device(
         instance: &ash::Instance,
-    ) -> Result<(vk::PhysicalDevice, ash::Device), VulkanError> {
+    ) -> Result<(vk::PhysicalDevice, ash::Device, bool), VulkanError> {
         let physical = unsafe { instance.enumerate_physical_devices() }
             .map_err(|result| VulkanError::Call("vkEnumeratePhysicalDevices", result))?
             .into_iter()
@@ -102,21 +113,28 @@ impl VulkanHost {
         let queues = [vk::DeviceQueueCreateInfo::default()
             .queue_family_index(QUEUE_FAMILY)
             .queue_priorities(&QUEUE_PRIORITIES)];
+        let wait_fd = available
+            .iter()
+            .any(|property| property.extension_name_as_c_str() == Ok(SEMAPHORE_WAIT_FD_EXTENSION));
         let extensions: Vec<_> = REQUIRED_DEVICE_EXTENSIONS
             .iter()
+            .copied()
+            .chain(wait_fd.then_some(SEMAPHORE_WAIT_FD_EXTENSION))
             .map(|name| name.as_ptr())
             .collect();
+        let mut timeline = vk::PhysicalDeviceTimelineSemaphoreFeatures::default().timeline_semaphore(true);
         let device = unsafe {
             instance.create_device(
                 physical,
                 &vk::DeviceCreateInfo::default()
                     .queue_create_infos(&queues)
-                    .enabled_extension_names(&extensions),
+                    .enabled_extension_names(&extensions)
+                    .push_next(&mut timeline),
                 None,
             )
         }
         .map_err(|result| VulkanError::Call("vkCreateDevice", result))?;
-        Ok((physical, device))
+        Ok((physical, device, wait_fd))
     }
 
     pub(crate) fn device(&self) -> &ash::Device {
@@ -129,6 +147,22 @@ impl VulkanHost {
 
     pub(crate) fn metal_objects(&self) -> &ext::metal_objects::Device {
         &self.metal_objects
+    }
+
+    pub(crate) fn external_semaphore_fd(&self) -> &khr::external_semaphore_fd::Device {
+        &self.external_semaphore_fd
+    }
+
+    pub(crate) fn timeline_semaphore(&self) -> &khr::timeline_semaphore::Device {
+        &self.timeline_semaphore
+    }
+
+    pub(crate) fn semaphore_wait_fd(&self) -> Option<&super::syncobj::SemaphoreWaitFd> {
+        self.semaphore_wait_fd.as_ref()
+    }
+
+    pub(crate) fn queue(&self) -> &std::sync::Mutex<vk::Queue> {
+        &self.queue
     }
 
     pub(crate) fn instance(&self) -> &ash::Instance {
@@ -194,6 +228,12 @@ impl VulkanHost {
             })
             .collect();
         advertised_formats(&per_fourcc)
+    }
+}
+
+impl std::fmt::Debug for VulkanHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VulkanHost").finish_non_exhaustive()
     }
 }
 
