@@ -29,10 +29,10 @@ if [ "$(cat "$state_file" 2>/dev/null)" != "$pin_hash $(applied_tree)" ]; then
   echo "$pin_hash $(applied_tree)" > "$state_file"
 fi
 [ -f "$wt/build/build.ninja" ] || "$tools/setup.sh" "$wt" >&2
-"$tools/env.sh" meson compile -C "$wt/build" -j "${QD_NCPU:?}" vulkan_kosmickrisp kosmickrisp_mesa_devenv_icd >&2
+"$tools/env.sh" meson compile -C "$wt/build" -j "${QD_NCPU:?}" vulkan_kosmickrisp kosmickrisp_mesa_devenv_icd mesa-dmabuf-broker >&2
 out="$QD_GCROOTS/kk"
 mkdir -p "$out"
-cp "$wt/build/src/kosmickrisp/vulkan/libvulkan_kosmickrisp.dylib" "$out/"
+cp "$wt/build/src/kosmickrisp/vulkan/libvulkan_kosmickrisp.dylib" "$wt/build/src/apple/broker/mesa-dmabuf-broker" "$out/"
 python3 -I - "$wt/build/src/kosmickrisp/vulkan/kosmickrisp_mesa_devenv_icd.aarch64.json" "$out" <<'PY' >&2
 import json, sys
 src, out = sys.argv[1:]
